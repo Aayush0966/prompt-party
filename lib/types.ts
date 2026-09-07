@@ -1,0 +1,60 @@
+export type GameMode = 'classic' | 'sabotage' | 'draw' | 'impostor';
+export interface PrivateRound { round: number; word?: string; prompts?: { owner: string; prompt: string }[] }
+
+export type Phase = 'lobby' | 'sabotage' | 'discuss' | 'vote' | 'write' | 'generating' | 'guess' | 'reveal' | 'scores' | 'final';
+
+export interface Player {
+  id: string;
+  name: string;
+  avatar: number;
+  score: number;
+  online: boolean;
+}
+
+export interface RevealGuess {
+  pid: string;
+  target: string;
+  correct: boolean;
+  points: number;
+}
+
+export interface RevealData {
+  imgId: string;
+  ownerId: string;
+  prompt: string;
+  guesses: RevealGuess[];
+  ownerPoints: number;
+  fooled: number;
+  originalOwner?: string;
+  twist?: string;
+  sketch?: string;
+}
+
+export interface GameState {
+  discussion: { id: string; player: string; text: string }[];
+  mode: GameMode;
+  activeEntry: { owner: string; prompt: string; twist: string } | null;
+  choices: string[];
+  imageOwners: Record<string, string>;
+  impostorResult: { impostor: string; word: string; otherWord: string; caught: boolean; eliminated: string | null; votes: Record<string, string> } | null;
+  code: string;
+  hostId: string;
+  phase: Phase;
+  round: number;
+  totalRounds: number;
+  players: Player[];
+  challenge: string;
+  endsIn: number;
+  duration: number;
+  submitted: string[];
+  gallery: string[];
+  creators: string[];
+  current: number;
+  guessed: string[];
+  reveal: RevealData | null;
+  roundDelta: Record<string, number>;
+  genDone: number;
+  genTotal: number;
+  demo: boolean;
+  rev: number;
+}
