@@ -1,0 +1,72 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body {
+  min-height: 100%;
+  background: #3db8ff;
+}
+
+body {
+  font-family: var(--font-body), system-ui, sans-serif;
+  color: #17141f;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:focus-visible {
+  outline: 4px solid #17141f;
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+
+::selection {
+  background: #ffd21f;
+}
+
+@layer components {
+  .chunk {
+    @apply rounded-3xl border-[3px] border-ink bg-white shadow-chunk;
+  }
+
+  .btn {
+    @apply inline-flex min-h-[60px] select-none items-center justify-center gap-2 rounded-2xl border-[3px] border-ink px-7 py-3 font-display text-2xl text-ink shadow-chunk transition-transform duration-100 active:translate-y-[5px] active:shadow-none disabled:pointer-events-none disabled:opacity-50;
+  }
+
+  .btn-sm {
+    @apply min-h-[48px] rounded-xl px-4 py-2 text-lg shadow-chunk-sm active:translate-y-[3px];
+  }
+
+  .field {
+    @apply w-full rounded-2xl border-[3px] border-ink bg-white px-4 py-3 text-lg font-bold text-ink placeholder:font-semibold placeholder:text-ink/40;
+    box-shadow: inset 0 4px 0 rgba(23, 20, 31, 0.1);
+  }
+
+  .dots {
+    background-image: radial-gradient(rgba(23, 20, 31, 0.13) 2px, transparent 2.5px);
+    background-size: 28px 28px;
+  }
+
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .skeleton {
+    background: linear-gradient(100deg, #e9e4f5 30%, #ffffff 50%, #e9e4f5 70%);
+    background-size: 200% 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
