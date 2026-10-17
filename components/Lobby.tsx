@@ -1,0 +1,92 @@
+'use client';
+
+import { useState } from 'react';
+import type { GameApi } from '@/lib/useGame';
+import ModeSelect from './ModeSelect';
+import { Avatar, Button, Dots } from './ui';
+
+const TILE_COLORS = ['bg-sun', 'bg-bubblegum', 'bg-mint', 'bg-white'];
+const TILE_ROT = ['-rotate-3', 'rotate-2', '-rotate-1', 'rotate-3'];
+
+export default function Lobby({ g }: { g: GameApi }) {
+  const s = g.view!.state;
+  const [copied, setCopied] = useState(false);
+  const host = s.players.find((p) => p.id === s.hostId);
+  const enough = s.players.length >= 2;
+
+  const copy = async () => {
+    const link = `${window.location.origin}/?join=${s.code}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      window.prompt('Copy this link', link);
+    }
+  };
+
+  return (
+    <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-4 py-4">
+      <header className="flex items-center justify-end">
+        <span className="chunk rounded-full px-4 py-1.5 text-base font-extrabold shadow-chunk-sm">
+          {s.players.length} of 8 players
+        </span>
+      </header>
+
+      <section className="flex flex-col items-center gap-3 text-center">
+        <p className="text-lg font-extrabold">Room code</p>
+        <div className="flex gap-2.5" aria-label={`Room code ${s.code.split('').join(' ')}`}>
+          {s.code.split('').map((ch, i) => (
+            <span
+              key={i}
+              className={`chunk flex h-[92px] w-[70px] animate-pop items-center justify-center font-display text-6xl ${TILE_COLORS[i]} ${TILE_ROT[i]}`}
+              style={{ animationDelay: `${i * 90}ms` }}
+            >
+              {ch}
+            </span>
+          ))}
+        </div>
+        <Button small tone="white" onClick={copy}>
+          {copied ? 'Link copied' : 'Copy invite link'}
+        </Button>
+      </section>
+
+      <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} />
+
+      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {Array.from({ length: 8 }, (_, i) => {
+          const p = s.players[i];
+          return p ? (
+            <li key={p.id} className="chunk flex animate-pop flex-col items-center gap-2 px-2 py-4">
+              <Avatar index={p.avatar} size={68} className="animate-wiggle" />
+              <span className="max-w-full truncate text-lg font-extrabold">{p.name}</span>
+              <span className="h-6 text-sm font-bold text-ink/70">
+                {p.id === s.hostId ? 'Host' : p.id === g.meId ? 'You' : ''}
+              </span>
+            </li>
+          ) : (
+            <li
+              key={`empty-${i}`}
+              className="flex min-h-[148px] items-center justify-center rounded-3xl border-[3px] border-dashed border-ink/40 text-base font-bold text-ink/50"
+            >
+              Open seat
+            </li>
+          );
+        })}
+      </ul>
+
+      <footer className="mt-auto flex flex-col items-center gap-3 pb-2 text-center">
+
+        {g.isHost ? (
+          <Button tone="mint" disabled={!enough} onClick={g.startGame} className="w-full max-w-sm">
+            {enough ? 'Start the game' : 'Waiting for a 2nd player'}
+          </Button>
+        ) : (
+          <div className="chunk flex w-full max-w-sm items-center justify-center gap-3 px-5 py-4 text-lg font-extrabold">
+            Waiting for {host?.name ?? 'the host'} to start <Dots />
+          </div>
+        )}
+      </footer>
+    </div>
+  );
+}
