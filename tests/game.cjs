@@ -8,7 +8,8 @@ const resolve = Module._resolveFilename;
 Module._resolveFilename = function (id, ...args) { return resolve.call(this, id.startsWith('@/') ? path.join(__dirname, '..', id.slice(2)) : id, ...args); };
 require.extensions['.ts'] = (module, file) => module._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, file);
 const { HostEngine } = require('../lib/engine.ts');
-const { POST } = require('../app/api/generate/route.ts');
+const { POST, __resetRateLimits } = require('../app/api/generate/route.ts');
+const { demoImage, demoSketch } = require('../lib/demo.ts');
 const { SUBJECTS } = require('../lib/modes.ts');
 const sketch = 'data:image/jpeg;base64,/9j/2Q==';
 
@@ -93,14 +94,17 @@ test('Sabotage privately offers other prompts, preserves original and twist, rew
     await f.advance(900);
     assert.ok(f.requests.every(r => r.prompt.endsWith(', made of cheese')));
     const s = f.engine.snapshot(), image = s.gallery[0], owner = f.owner(image);
-    assert.equal(s.activeEntry.twist, 'made of cheese');
-    assert.notEqual(s.activeEntry.owner, owner);
+    // The sabotage answer (original author + twist) must stay hidden while
+    // guessing — it is only revealed afterwards.
+    assert.equal(s.activeEntry, null);
     assert.ok(!JSON.stringify(s).includes('originalOwner'));
     const others = f.ids.filter(id => id !== owner);
     others.forEach(id => f.engine.guess(id, image, others.find(other => other !== id)));
     await f.advance(700);
     assert.equal(f.engine.snapshot().reveal.ownerPoints, 100);
     assert.equal(f.engine.snapshot().reveal.twist, 'made of cheese');
+    assert.equal(f.engine.snapshot().activeEntry.twist, 'made of cheese');
+    assert.notEqual(f.engine.snapshot().activeEntry.owner, owner);
     f.engine.skip(); await f.advance(15000);
     assert.equal(f.engine.snapshot().phase, 'reveal');
   } finally { f.restore(); }
@@ -144,7 +148,9 @@ test('Impostor conceals roles until voting, scores teams, rotates roles and ends
       await f.advance(900);
       const s = f.engine.snapshot();
       assert.equal(s.phase, 'discuss'); assert.equal(s.impostorResult, null);
-      assert.equal(Object.keys(s.imageOwners).length, 4);
+      // Image owners stay hidden until the reveal: the map plus the
+      // odd-one-out image would identify the impostor during discussion.
+      assert.equal(Object.keys(s.imageOwners).length, 0);
       assert.ok(!JSON.stringify(s).includes('"word"'));
       f.engine.vote('p0', 'p1'); assert.equal(f.engine.snapshot().guessed.length, 0);
       await f.advance(30000);
@@ -153,6 +159,7 @@ test('Impostor conceals roles until voting, scores teams, rotates roles and ends
       f.ids.forEach(id => f.engine.vote(id, id === impostor ? f.ids.find(p => p !== id) : impostor));
       const result = f.engine.snapshot().impostorResult;
       assert.equal(result.impostor, impostor); assert.equal(result.caught, true);
+      assert.equal(Object.keys(f.engine.snapshot().imageOwners).length, 4);
       f.engine.skip();
       const delta = f.engine.snapshot().roundDelta;
       assert.equal(delta[impostor], 0); assert.ok(f.ids.filter(id => id !== impostor).every(id => delta[id] === 200));
@@ -164,17 +171,25 @@ test('Impostor conceals roles until voting, scores teams, rotates roles and ends
   } finally { f.restore(); }
 });
 
-test('Two-player impostor ties mean survival, and next round changes impostor', async () => {
-  const f = fixture('impostor', 2);
+test('Impostor needs three players, ties mean survival, and next round changes impostor', async () => {
+  // Two players can never work: the vote always ties 1-1, so the impostor
+  // always escapes. Starting with two is blocked outright.
+  const two = fixture('impostor', 2);
+  try {
+    two.engine.start();
+    assert.equal(two.engine.snapshot().phase, 'lobby');
+  } finally { two.restore(); }
+  const f = fixture('impostor', 3);
   try {
     f.engine.start(); f.ids.forEach(id => f.engine.prompt(id, 'mystery'));
     await f.advance(900); f.engine.skip();
-    f.engine.vote('p0', 'p1'); f.engine.vote('p1', 'p0');
+    // A three-way tie: every player votes for a different target.
+    f.engine.vote('p0', 'p1'); f.engine.vote('p1', 'p2'); f.engine.vote('p2', 'p0');
     const r = f.engine.snapshot().impostorResult;
     assert.equal(r.caught, false); assert.equal(r.eliminated, null);
     assert.equal(f.engine.snapshot().players.find(p => p.id === r.impostor).score, 300);
     f.engine.skip(); f.engine.skip();
-    // With two players the impostor must alternate; inspect the next reveal.
+    // The impostor must alternate; inspect the next reveal.
     f.ids.forEach(id => f.engine.prompt(id, 'mystery'));
     await f.advance(900); f.engine.skip(); await f.advance(20000);
     assert.notEqual(f.engine.snapshot().impostorResult.impostor, r.impostor);
@@ -182,8 +197,9 @@ test('Two-player impostor ties mean survival, and next round changes impostor', 
 });
 
 test('Timeouts auto-complete submissions and reconnect replays private state', async () => {
+  // Classic, Sabotage and Impostor need 3 players to start; Draw works with 2.
   for (const mode of ['classic', 'sabotage', 'draw', 'impostor']) {
-    const f = fixture(mode, 2);
+    const f = fixture(mode, mode === 'draw' ? 2 : 3);
     try {
       f.engine.start();
       if (mode === 'impostor' || mode === 'draw') {
@@ -192,7 +208,7 @@ test('Timeouts auto-complete submissions and reconnect replays private state', a
         assert.ok(f.messages.slice(before).some(m => m.t === 'private' && m.to === 'p1'));
       }
       await f.advance(mode === 'draw' ? 22500 : 62500);
-      if (mode === 'sabotage') { assert.equal(f.engine.snapshot().phase, 'sabotage'); await f.advance(25000); }
+      if (mode === 'sabotage') { assert.equal(f.engine.snapshot().phase, 'sabotage'); await f.advance(27500); }
       await f.advance(900);
       assert.equal(f.engine.snapshot().phase, mode === 'impostor' ? 'discuss' : 'guess');
     } finally { f.restore(); }
@@ -239,8 +255,9 @@ test('Generate API preserves Classic JSON, sends sketch multipart and provides s
   }
 });
 
-test('All new modes finish three rounds at 2 and 8 players using only deadlines', async () => {
-  for (const mode of ['sabotage', 'draw', 'impostor']) for (const count of [2, 8]) {
+test('All new modes finish three rounds at their minimum and 8 players using only deadlines', async () => {
+  // Sabotage and Impostor need 3 players; Draw works with 2.
+  for (const mode of ['sabotage', 'draw', 'impostor']) for (const count of [mode === 'draw' ? 2 : 3, 8]) {
     const f = fixture(mode, count);
     try {
       f.engine.start();
@@ -268,8 +285,8 @@ test('Impostor chat accepts participant discussion only and limits message lengt
   } finally { f.restore(); }
 });
 
-test('A mode ends cleanly if fewer than two players remain at the next round boundary', async () => {
-  const f = fixture('sabotage', 2);
+test('A mode ends cleanly if fewer than its minimum players remain at the next round boundary', async () => {
+  const f = fixture('sabotage', 3);
   try {
     f.engine.start(); f.engine.leave('p1'); await f.advance(200000);
     assert.equal(f.engine.snapshot().phase, 'final'); assert.equal(f.engine.snapshot().round, 1);
@@ -289,7 +306,7 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
     assert.ok(render('Lobby', api(f)).includes('Sabotage Party'));
     f.engine.start(); f.ids.forEach(id => f.engine.prompt(id, 'a dragon'));
     assert.ok(render('Sabotage', api(f)).includes('Unleash the curse'));
-    await f.advance(25000 + 900);
+    await f.advance(27500 + 900);
     assert.ok(render('Guess', api(f)).includes('Who added the twist?'));
     f.engine.skip(); assert.ok(render('Reveal', api(f)).includes('Sabotaged by'));
   } finally { f.restore(); }
@@ -393,7 +410,12 @@ test('Saved room metadata and host checkpoints survive reload and are cleared on
     const room = { code: 'ABCD', name: 'Noodle', role: 'host', mode: 'sabotage' };
     saveRoomSession(room); saveCheckpoint('saved-engine');
     sessionStorage.setItem('pp_draft_ABCD_1_twist', 'on fire');
-    assert.deepEqual(readRoomSession(), room); assert.equal(readCheckpoint(), 'saved-engine');
+    // Sessions carry a savedAt timestamp for the 2-hour expiry check.
+    const saved = readRoomSession();
+    assert.equal(saved.code, room.code); assert.equal(saved.name, room.name);
+    assert.equal(saved.role, room.role); assert.equal(saved.mode, room.mode);
+    assert.equal(typeof saved.savedAt, 'number');
+    assert.equal(readCheckpoint(), 'saved-engine');
     clearRoomSession();
     assert.equal(readRoomSession(), null); assert.equal(readCheckpoint(), null);
     assert.equal(sessionStorage.getItem('pp_draft_ABCD_1_twist'), null);
@@ -405,7 +427,7 @@ test('Sabotage controls unlock after a twist click, submit the default target an
   const values = new Map();
   const source = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../components/Sabotage.tsx'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const module = { exports: {} };
-  new Function('require', 'module', 'exports', source)(id => id === '@/lib/useRoomDraft' ? { useRoomDraft: key => [values.get(key) || '', value => values.set(key, value)] } : require(id === './ui' ? '../components/ui.tsx' : id), module, module.exports);
+  new Function('require', 'module', 'exports', source)(id => id === '@/lib/useRoomDraft' ? { useRoomDraft: key => [values.get(key) || '', value => values.set(key, value)], gameEpoch: () => '1', bumpGameEpoch: () => '2', clearDraftsForRoom: () => {} } : require(id === './ui' ? '../components/ui.tsx' : id), module, module.exports);
   const Sabotage = module.exports.default;
   const f = fixture('sabotage');
   const submissions = [];
@@ -485,15 +507,17 @@ test('Realtime hook automatically rejoins player and host tabs after reload, pre
     tabs.push(instance); render(); return instance;
   }
   try {
-    const hostStorage = storage(), playerStorage = storage();
-    let host = tab(hostStorage), player = tab(playerStorage);
+    const hostStorage = storage(), playerStorage = storage(), thirdStorage = storage();
+    let host = tab(hostStorage), player = tab(playerStorage); const third = tab(thirdStorage);
     await tick();
     assert.equal(host.api.restoring, false);
     await host.run(() => host.api.createRoom('Host', 'sabotage')); await tick();
     const code = host.api.view.state.code, hostId = host.api.meId;
     await player.run(() => player.api.joinRoom(code, 'Friend')); await tick();
+    // Sabotage needs three players (B7), so a third tab joins before start.
+    await third.run(() => third.api.joinRoom(code, 'Third')); await tick();
     const playerId = player.api.meId;
-    host.api.startGame(); await tick(); host.api.submitPrompt('dragon mansion'); player.api.submitPrompt('moon cafe'); await tick();
+    host.api.startGame(); await tick(); host.api.submitPrompt('dragon mansion'); player.api.submitPrompt('moon cafe'); third.api.submitPrompt('red boat'); await tick();
     assert.equal(host.api.view.state.phase, 'sabotage');
     host.api.submitSabotage(playerId, 'on fire'); await tick();
     assert.ok(host.api.view.state.submitted.includes(hostId));
@@ -507,7 +531,7 @@ test('Realtime hook automatically rejoins player and host tabs after reload, pre
     assert.equal(player.api.restoring, false); assert.equal(player.api.meId, playerId);
     assert.equal(player.api.view.state.code, code); assert.equal(player.api.view.state.phase, 'sabotage');
     assert.equal(player.api.privateRound.prompts[0].prompt, 'dragon mansion');
-    assert.equal(host.api.view.state.players.length, 2);
+    assert.equal(host.api.view.state.players.length, 3);
     await host.api.leave(); await tick();
     assert.equal(player.api.closed, true); assert.equal(hostStorage.getItem('pp_room'), null);
 
@@ -564,5 +588,173 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
     const html = renderToStaticMarkup(React.createElement(module.exports.default));
     assert.ok(html.includes('Join room ABCD')); assert.ok(html.includes('Your nickname'));
     assert.ok(!html.includes('Host a party')); assert.ok(html.includes('Back to main menu'));
+  } finally { f.restore(); }
+});
+
+test('Generate API rate-limits per IP with 429 + Retry-After, spares other IPs, and resets after the window', async () => {
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID, token = process.env.CLOUDFLARE_API_TOKEN;
+  const realNow = Date.now;
+  let clock = 200000;
+  Date.now = () => clock;
+  const request = (ip, body) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body) });
+  try {
+    __resetRateLimits();
+    delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_API_TOKEN;
+    for (let i = 0; i < 20; i++) {
+      const res = await POST(request('203.0.113.1', { prompt: 'mystery' }));
+      assert.equal(res.status, 200, `request ${i + 1} from the same IP is allowed`);
+    }
+    const limited = await POST(request('203.0.113.1', { prompt: 'mystery' }));
+    assert.equal(limited.status, 429);
+    assert.ok((await limited.json()).error);
+    const retryAfter = Number(limited.headers.get('Retry-After'));
+    assert.ok(Number.isFinite(retryAfter) && retryAfter >= 1 && retryAfter <= 60);
+    // A different IP is unaffected.
+    const other = await POST(request('203.0.113.2', { prompt: 'mystery' }));
+    assert.equal(other.status, 200);
+    // After the window passes, the limited IP is allowed again.
+    clock += 61_000;
+    const after = await POST(request('203.0.113.1', { prompt: 'mystery' }));
+    assert.equal(after.status, 200);
+  } finally {
+    Date.now = realNow;
+    __resetRateLimits();
+    if (account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = account;
+    if (token === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = token;
+  }
+});
+
+test('Generate API rejects prompts over 300 chars and oversized bodies', async () => {
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID, token = process.env.CLOUDFLARE_API_TOKEN;
+  const request = (ip, body, extraHeaders = {}) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip, ...extraHeaders }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+  try {
+    __resetRateLimits();
+    delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_API_TOKEN;
+    // 301 chars is rejected; exactly 300 is accepted (demo fallback, no keys).
+    let res = await POST(request('203.0.113.10', { prompt: 'x'.repeat(301) }));
+    assert.equal(res.status, 400);
+    res = await POST(request('203.0.113.10', { prompt: 'x'.repeat(300) }));
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).demo, true);
+    // A body over ~120KB is rejected before JSON parsing.
+    const bigBody = JSON.stringify({ prompt: 'x'.repeat(130000) });
+    res = await POST(request('203.0.113.11', bigBody, { 'Content-Length': String(Buffer.byteLength(bigBody)) }));
+    assert.equal(res.status, 413);
+  } finally {
+    __resetRateLimits();
+    if (account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = account;
+    if (token === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = token;
+  }
+});
+
+test('Demo fallbacks never reveal the prompt or sabotage twist, and carry a demoReason', async () => {
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID, token = process.env.CLOUDFLARE_API_TOKEN;
+  const originalFetch = global.fetch;
+  const request = (ip, body) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body) });
+  const secret = 'purple dragon eats moon cheese';
+  const twist = 'made of spiders';
+  const sabotaged = `${secret}, ${twist}`;
+  try {
+    __resetRateLimits();
+    // Direct unit check: neither the prompt nor the twist appears in the art.
+    const svg = decodeURIComponent(demoImage(sabotaged));
+    assert.ok(!svg.includes(secret));
+    assert.ok(!svg.includes(twist));
+    assert.ok(!svg.includes('purple dragon'));
+    assert.ok(svg.includes('Mystery image'));
+    assert.ok(!decodeURIComponent(demoSketch(sketch)).includes(secret));
+    // Via the route, no-keys fallback.
+    delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_API_TOKEN;
+    let res = await POST(request('203.0.113.20', { prompt: sabotaged }));
+    let json = await res.json();
+    assert.equal(json.demo, true);
+    assert.equal(json.demoReason, 'no-keys');
+    assert.ok(!decodeURIComponent(json.image).includes(secret));
+    assert.ok(!decodeURIComponent(json.image).includes(twist));
+    // Via the route, provider-error fallback.
+    process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account'; process.env.CLOUDFLARE_API_TOKEN = 'test-token';
+    global.fetch = async () => { throw new Error('boom'); };
+    res = await POST(request('203.0.113.21', { prompt: sabotaged }));
+    json = await res.json();
+    assert.equal(json.demo, true);
+    assert.equal(json.demoReason, 'provider-error');
+    assert.ok(!decodeURIComponent(json.image).includes(secret));
+    assert.ok(!decodeURIComponent(json.image).includes(twist));
+    // Sketch branch still sends steps=4 with the verified input_image_0 field.
+    const calls = [];
+    global.fetch = async (url, init) => { calls.push({ url, init }); return Response.json({ result: { image: 'encoded-image' } }); };
+    res = await POST(request('203.0.113.22', { prompt: 'finish this sketch', sketch }));
+    assert.equal((await res.json()).demo, false);
+    assert.equal(calls[0].init.body.get('steps'), '4');
+    assert.ok(calls[0].init.body.get('input_image_0') instanceof Blob);
+  } finally {
+    global.fetch = originalFetch;
+    __resetRateLimits();
+    if (account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = account;
+    if (token === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = token;
+  }
+});
+
+test('Classic, Sabotage and Impostor need three players; Draw needs two', async () => {
+  for (const mode of ['classic', 'sabotage', 'impostor']) {
+    const f = fixture(mode, 2);
+    try { f.engine.start(); assert.equal(f.engine.snapshot().phase, 'lobby', `${mode}/2 players must not start`); } finally { f.restore(); }
+  }
+  const draw = fixture('draw', 2);
+  try { draw.engine.start(); assert.equal(draw.engine.snapshot().phase, 'write'); } finally { draw.restore(); }
+  const classic = fixture('classic', 3);
+  try { classic.engine.start(); assert.equal(classic.engine.snapshot().phase, 'write'); } finally { classic.restore(); }
+});
+
+test('Two saboteurs cannot curse the same victim', async () => {
+  const f = fixture('sabotage');
+  try {
+    f.engine.start(); f.ids.forEach(id => f.engine.prompt(id, `${id} dragon`));
+    assert.equal(f.engine.snapshot().phase, 'sabotage');
+    assert.equal(f.engine.sabotage('p0', 'p1', 'on fire'), true);
+    assert.equal(f.engine.sabotage('p1', 'p1', 'made of cheese'), false);
+    assert.ok(!f.engine.snapshot().submitted.includes('p1'));
+    assert.equal(f.engine.sabotage('p1', 'p2', 'made of cheese'), true);
+  } finally { f.restore(); }
+});
+
+test('Auto-generated sabotage entries earn no owner points', async () => {
+  const f = fixture('sabotage');
+  try {
+    f.engine.start(); f.ids.forEach(id => f.engine.prompt(id, `${id} dragon`));
+    f.engine.sabotage('p0', 'p1', 'on fire');
+    await f.advance(27500 + 900);
+    assert.equal(f.engine.snapshot().phase, 'guess');
+    for (let i = 0; i < 3; i++) {
+      const s = f.engine.snapshot(), image = s.gallery[s.current], owner = f.owner(image);
+      const others = f.ids.filter(id => id !== owner);
+      others.forEach(id => f.engine.guess(id, image, others.find(other => other !== id)));
+      await f.advance(700);
+      const expected = owner === 'p0' ? 100 : 0;
+      assert.equal(f.engine.snapshot().reveal.ownerPoints, expected, `entry owned by ${owner}`);
+      f.engine.skip();
+    }
+  } finally { f.restore(); }
+});
+
+test('Reset during generation does not resurrect the game', async () => {
+  const f = fixture('classic');
+  try {
+    f.engine.start(); f.ids.forEach(id => f.engine.prompt(id, `${id} dragon`));
+    // Generation is in flight (fetch not yet resolved); reset now.
+    f.engine.reset();
+    await f.advance(5000);
+    assert.equal(f.engine.snapshot().phase, 'lobby');
+    assert.equal(f.engine.snapshot().gallery.length, 0);
+  } finally { f.restore(); }
+});
+
+test('Reset starts a new game id so old drafts cannot leak across games', () => {
+  const f = fixture('classic');
+  try {
+    const before = f.engine.snapshot().gameId;
+    assert.ok(typeof before === 'string' && before.length > 0);
+    f.engine.reset();
+    assert.notEqual(f.engine.snapshot().gameId, before);
   } finally { f.restore(); }
 });
