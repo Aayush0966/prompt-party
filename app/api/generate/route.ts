@@ -6,12 +6,72 @@ export const maxDuration = 60;
 
 const MODEL = '@cf/black-forest-labs/flux-1-schnell';
 
+// B2: per-IP sliding-window rate limit, in-memory per instance.
+// A round generates up to 8 images near-simultaneously, so the window
+// allows bursts: 20 requests per IP per 60 seconds.
+const RATE_LIMIT_MAX = 20;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const MAX_BODY_BYTES = 120_000;
+const MAX_PROMPT_CHARS = 300;
+
+const rateLimitHits = new Map<string, number[]>();
+
+function getClientIp(req: Request): string {
+  const forwarded = req.headers.get('x-forwarded-for');
+  if (forwarded) {
+    const first = forwarded.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  return req.headers.get('x-real-ip')?.trim() || 'unknown';
+}
+
+// Returns the Retry-After delay in seconds when the IP is over the limit,
+// or null when the request is allowed (and recorded).
+function checkRateLimit(ip: string): number | null {
+  const now = Date.now();
+  const hits = (rateLimitHits.get(ip) ?? []).filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
+  if (hits.length >= RATE_LIMIT_MAX) {
+    rateLimitHits.set(ip, hits);
+    return Math.max(1, Math.ceil((hits[0] + RATE_LIMIT_WINDOW_MS - now) / 1000));
+  }
+  hits.push(now);
+  rateLimitHits.set(ip, hits);
+  // Bound memory: drop fully-stale buckets when the map grows large.
+  if (rateLimitHits.size > 5000) {
+    for (const [key, times] of rateLimitHits) {
+      if (times.length === 0 || now - times[times.length - 1] >= RATE_LIMIT_WINDOW_MS) rateLimitHits.delete(key);
+    }
+  }
+  return null;
+}
+
+// Test hook: clear all rate-limit state. Not used by the route itself.
+export function __resetRateLimits(): void {
+  rateLimitHits.clear();
+}
+
 export async function POST(req: Request) {
+  const retryAfter = checkRateLimit(getClientIp(req));
+  if (retryAfter !== null) {
+    return NextResponse.json(
+      { error: 'Rate limit exceeded. Try again shortly.' },
+      { status: 429, headers: { 'Retry-After': String(retryAfter) } },
+    );
+  }
+
+  const contentLength = Number(req.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
+    return NextResponse.json({ error: 'Request body too large.' }, { status: 413 });
+  }
+
   let prompt = '';
   let sketch = '';
   try {
     const body = await req.json();
-    prompt = String(body?.prompt ?? '').trim().slice(0, 300);
+    prompt = String(body?.prompt ?? '').trim();
+    if (prompt.length > MAX_PROMPT_CHARS) {
+      return NextResponse.json({ error: 'Prompt must be 300 characters or fewer.' }, { status: 400 });
+    }
     if (body?.sketch !== undefined) {
       if (typeof body.sketch !== 'string' || body.sketch.length > 90000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(body.sketch)) return NextResponse.json({ error: 'Invalid sketch.' }, { status: 400 });
       sketch = body.sketch;
@@ -24,7 +84,7 @@ export async function POST(req: Request) {
   const account = process.env.CLOUDFLARE_ACCOUNT_ID;
   const token = process.env.CLOUDFLARE_API_TOKEN;
   if (!account || !token) {
-    return NextResponse.json({ image: sketch ? demoSketch(sketch) : demoImage(prompt), demo: true });
+    return NextResponse.json({ image: sketch ? demoSketch(sketch) : demoImage(prompt), demo: true, demoReason: 'no-keys' });
   }
 
   try {
@@ -32,8 +92,11 @@ export async function POST(req: Request) {
     if (sketch) {
       body = new FormData();
       body.append('prompt', prompt);
+      body.append('steps', '4');
       body.append('width', '512');
       body.append('height', '512');
+      // B8 verified live 2026-11-16: flux-2-klein-4b honours input_image_0
+      // (sketch composition and embedded text preserved in the output).
       body.append('input_image_0', new Blob([Buffer.from(sketch.split(',')[1], 'base64')], { type: 'image/jpeg' }), 'sketch.jpg');
     }
     const model = sketch ? '@cf/black-forest-labs/flux-2-klein-4b' : MODEL;
@@ -50,7 +113,8 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ image: `data:image/jpeg;base64,${b64}`, demo: false });
   } catch (err) {
-    console.warn('[generate] Workers AI unavailable; using demo art.');
-    return NextResponse.json({ image: sketch ? demoSketch(sketch) : demoImage(prompt), demo: true });
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn('[generate] Workers AI error:', message);
+    return NextResponse.json({ image: sketch ? demoSketch(sketch) : demoImage(prompt), demo: true, demoReason: 'provider-error' });
   }
 }

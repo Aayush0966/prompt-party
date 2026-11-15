@@ -1,22 +1,3 @@
-const EMOJI_KEYS: [RegExp, string][] = [
-  [/dragon/i, '🐉'],
-  [/house|home|castle|hotel|library|museum|treehouse/i, '🏠'],
-  [/cat|kitten/i, '🐱'],
-  [/dog|puppy/i, '🐶'],
-  [/space|astronaut|moon|rocket|planet/i, '🚀'],
-  [/pizza|sandwich|cake|food|cereal|ice cream|potato|snack|cafe|restaurant/i, '🍕'],
-  [/robot/i, '🤖'],
-  [/ghost|haunted|cursed/i, '👻'],
-  [/wizard|magic/i, '🧙'],
-  [/fish|underwater|ocean|sea/i, '🐠'],
-  [/dinosaur/i, '🦖'],
-  [/car|bus|road|traffic/i, '🚗'],
-  [/cloud|rain/i, '☁️'],
-  [/superhero|hero/i, '🦸'],
-  [/pigeon|bird/i, '🐦'],
-  [/shoe|fashion/i, '👟'],
-  [/raccoon/i, '🦝'],
-];
 const FALLBACK_EMOJI = ['🎨', '🌈', '🦄', '🍩', '🪐', '🐙', '🎈', '🍄'];
 
 const PALETTES = [
@@ -46,30 +27,11 @@ function rng(seed: number) {
   };
 }
 
-const esc = (s: string) =>
-  s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
-
-function wrap(text: string, max = 26, maxLines = 3) {
-  const words = text.split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let line = '';
-  for (const w of words) {
-    if ((line + ' ' + w).trim().length > max) {
-      if (line) lines.push(line);
-      line = w.slice(0, max);
-    } else {
-      line = (line + ' ' + w).trim();
-    }
-  }
-  if (line) lines.push(line);
-  if (lines.length > maxLines) {
-    lines.length = maxLines;
-    lines[maxLines - 1] = lines[maxLines - 1].replace(/.{0,2}$/, '') + '...';
-  }
-  return lines;
-}
-
 // Deterministic placeholder art used when no Cloudflare key is set or a call fails.
+// B3: the prompt (and any sabotage twist appended to it) is NEVER rendered
+// in the image — not as caption text, and not even hinted at via a
+// prompt-derived emoji. The prompt is only shown at reveal. The prompt
+// string is used solely as a hash seed so the art is stable per prompt.
 export function demoImage(prompt: string): string {
   const r = rng(hash(prompt));
   const pal = PALETTES[Math.floor(r() * PALETTES.length)];
@@ -87,19 +49,14 @@ export function demoImage(prompt: string): string {
       shapes += `<rect x="${x - size}" y="${y - size}" width="${size * 1.6}" height="${size * 1.6}" rx="18" fill="${fill}" stroke="#17141F" stroke-width="6" transform="rotate(${rot} ${x} ${y})"/>`;
     }
   }
-  const hit = EMOJI_KEYS.find(([re]) => re.test(prompt));
-  const emoji = hit ? hit[1] : FALLBACK_EMOJI[Math.floor(r() * FALLBACK_EMOJI.length)];
-  const lines = wrap(prompt);
-  const boxH = 24 + lines.length * 32;
-  const caption = lines
-    .map((l, i) => `<text x="256" y="${512 - boxH - 8 + 40 + i * 32}" font-family="Arial, sans-serif" font-weight="700" font-size="24" text-anchor="middle" fill="#17141F">${esc(l)}</text>`)
-    .join('');
+  const emoji = FALLBACK_EMOJI[Math.floor(r() * FALLBACK_EMOJI.length)];
+  const boxH = 24 + 32;
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="${bg}"/>` +
     shapes +
     `<text x="256" y="${300 - boxH / 2}" font-size="190" text-anchor="middle">${emoji}</text>` +
     `<rect x="24" y="${512 - boxH - 20}" width="464" height="${boxH}" rx="20" fill="#fff" stroke="#17141F" stroke-width="6"/>` +
-    caption +
+    `<text x="256" y="${512 - boxH - 8 + 40}" font-family="Arial, sans-serif" font-weight="700" font-size="24" text-anchor="middle" fill="#17141F">Mystery image</text>` +
     `</svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
