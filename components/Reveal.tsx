@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import type { GameApi } from '@/lib/useGame';
 import { cx } from '@/lib/util';
 import { Avatar, Button, MiniBoard, TimerRing } from './ui';
@@ -8,7 +9,19 @@ export default function Reveal({ g }: { g: GameApi }) {
   const s = g.view!.state;
   const deadline = g.view!.deadline;
   const r = s.reveal;
-  if (!r) return null;
+  const [imgError, setImgError] = useState(false);
+  useEffect(() => {
+    setImgError(false);
+  }, [r?.imgId]);
+  if (!r) {
+    return (
+      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center gap-3 px-4 py-8 text-center">
+        <div className="skeleton h-40 w-40 animate-shimmer rounded-2xl border-[3px] border-ink" aria-hidden />
+        <h1 className="font-display text-3xl">The reveal isn’t ready yet…</h1>
+        <p className="font-bold">Waiting for the host to show who fooled whom.</p>
+      </div>
+    );
+  }
   const img = g.images[r.imgId];
   const owner = s.players.find((p) => p.id === r.ownerId);
   const byId = (id: string) => s.players.find((p) => p.id === id);
@@ -26,9 +39,18 @@ export default function Reveal({ g }: { g: GameApi }) {
 
       <div className="grid gap-4 px-4 sm:grid-cols-2 sm:items-start">
         <div className="chunk mx-auto w-[min(100%,36dvh)] -rotate-1 animate-pop p-2 sm:w-full">
-          {img && (
+          {img && !imgError ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={img} alt="The revealed AI drawing" className="aspect-square w-full rounded-2xl border-[3px] border-ink object-cover" />
+            <img
+              src={img}
+              alt={`AI drawing, picture ${s.current + 1} of ${s.gallery.length}`}
+              onError={() => setImgError(true)}
+              className="aspect-square w-full rounded-2xl border-[3px] border-ink object-cover"
+            />
+          ) : (
+            <div className="skeleton flex aspect-square w-full animate-shimmer items-center justify-center rounded-2xl border-[3px] border-ink text-center text-base font-bold">
+              Picture arriving...
+            </div>
           )}
         </div>
 
@@ -44,14 +66,14 @@ export default function Reveal({ g }: { g: GameApi }) {
             )}
           </div>
           <p className="animate-rise text-center text-base font-extrabold" style={{ animationDelay: '300ms' }}>
-            {s.mode === 'classic' ? (r.fooled === 0 ? 'Nobody was fooled.' : r.fooled === 1 ? 'Fooled 1 player.' : `Fooled ${r.fooled} players.`) : r.ownerPoints ? '+100: nobody guessed it!' : 'Spotted! Correct guesses scored points.'}
+            {s.mode === 'classic' ? (r.fooled === 0 ? 'Nobody was fooled.' : r.fooled === 1 ? 'Fooled 1 player.' : `Fooled ${r.fooled} players.`) : r.ownerPoints ? `+${r.ownerPoints}: nobody guessed it!` : 'Spotted! Correct guesses scored points.'}
           </p>
           <blockquote
             className="chunk animate-rise bg-white px-4 py-4 text-xl font-bold leading-snug"
             style={{ animationDelay: '400ms' }}
           >
             &ldquo;{r.prompt}&rdquo;
-            {r.twist && <span className="mt-2 block text-base">Original by {byId(r.originalOwner || '')?.name}. Twist: {r.twist}</span>}
+            {r.twist && <span className="mt-2 block text-base">Original by {byId(r.originalOwner || '')?.name ?? 'Someone'}. Twist: {r.twist}</span>}
             {r.sketch && <img src={r.sketch} alt="Original rough sketch" className="mt-3 aspect-square w-full rounded-xl border-[3px] border-ink" />}
           </blockquote>
         </div>
@@ -89,12 +111,14 @@ export default function Reveal({ g }: { g: GameApi }) {
         })}
       </ul>
 
-      {g.isHost && (
+      {g.isHost ? (
         <div className="mt-auto flex justify-center px-4 pb-4 pt-2">
           <Button small tone="white" onClick={g.skip}>
             Next picture
           </Button>
         </div>
+      ) : (
+        <p className="mt-auto px-4 pb-4 pt-2 text-center text-base font-extrabold">Waiting for the host…</p>
       )}
     </div>
   );

@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { useRoomDraft } from '@/lib/useRoomDraft';
 import type { GameApi } from '@/lib/useGame';
 import { cx } from '@/lib/util';
@@ -9,15 +10,31 @@ export default function Guess({ g }: { g: GameApi }) {
   const s = g.view!.state;
   const deadline = g.view!.deadline;
   const gid = s.gallery[s.current];
-  const img = g.images[gid];
-  const isMine = g.mine.includes(gid);
-  const [pick, setPick] = useRoomDraft(`${s.code}_${s.round}_guess_${gid}`);
+  const img = gid ? g.images[gid] : undefined;
+  const isMine = gid ? g.mine.includes(gid) : false;
+  const [pick, setPick] = useRoomDraft(`${s.code}_${s.round}_guess_${gid}`, s.gameId);
+  const [imgError, setImgError] = useState(false);
+  useEffect(() => {
+    setImgError(false);
+  }, [gid]);
 
   const options = s.creators
     .filter((id) => id !== g.meId)
     .map((id) => s.players.find((p) => p.id === id))
     .filter(Boolean);
   const locked = s.players.filter((p) => s.guessed.includes(p.id));
+
+  if (!gid) {
+    return (
+      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center gap-3 px-4 py-8 text-center">
+        <span className="text-5xl" aria-hidden>
+          🎨
+        </span>
+        <h1 className="font-display text-3xl">Waiting for the next picture…</h1>
+        <p className="font-bold">The host is moving things along — hang tight.</p>
+      </div>
+    );
+  }
 
   const choose = (id: string) => {
     if (pick || isMine || s.guessed.includes(g.meId)) return;
@@ -41,9 +58,14 @@ export default function Guess({ g }: { g: GameApi }) {
 
       <div className="px-4">
         <div className="chunk relative mx-auto w-[min(100%,44dvh)] rotate-1 p-2">
-          {img ? (
+          {img && !imgError ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={img} alt="AI drawing made from a player's prompt" className="aspect-square w-full rounded-2xl border-[3px] border-ink object-cover" />
+            <img
+              src={img}
+              alt={`AI drawing, picture ${s.current + 1} of ${s.gallery.length}`}
+              onError={() => setImgError(true)}
+              className="aspect-square w-full rounded-2xl border-[3px] border-ink object-cover"
+            />
           ) : (
             <div className="skeleton flex aspect-square w-full animate-shimmer items-center justify-center rounded-2xl border-[3px] border-ink text-center text-base font-bold">
               Picture arriving...
@@ -57,7 +79,7 @@ export default function Guess({ g }: { g: GameApi }) {
         </div>
       </div>
 
-      {s.activeEntry && <div className="chunk mx-4 p-3"><p className="font-bold">Original by {s.players.find(p => p.id === s.activeEntry!.owner)?.name}: “{s.activeEntry.prompt}”</p><p className="font-extrabold">Cursed twist: {s.activeEntry.twist}</p></div>}
+      {/* Sabotage: the original author and twist stay hidden until the reveal. */}
       <section className="flex flex-col gap-3 px-4 pb-4">
         {isMine ? (
           <p className="chunk px-4 py-4 text-center text-lg font-extrabold">
@@ -72,6 +94,7 @@ export default function Guess({ g }: { g: GameApi }) {
                   key={p.id}
                   type="button"
                   aria-pressed={pick === p.id}
+                  disabled={!!pick}
                   onClick={() => choose(p.id)}
                   className={cx(
                     'btn !min-h-[64px] justify-start !gap-2 !px-3 !py-2 !text-lg',
@@ -92,8 +115,9 @@ export default function Guess({ g }: { g: GameApi }) {
         {locked.length > 0 && (
           <ul className="flex flex-wrap justify-center gap-2" aria-label="Locked in">
             {locked.map((p) => (
-              <li key={p.id} className="animate-pop">
+              <li key={p.id} className="animate-pop" aria-label={`${p.name} locked in`}>
                 <Avatar index={p.avatar} size={34} />
+                <span className="sr-only">{p.name} locked in</span>
               </li>
             ))}
           </ul>

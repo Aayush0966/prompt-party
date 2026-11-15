@@ -28,14 +28,14 @@ export default function Home({ g }: { g: GameApi }) {
         <span className="pointer-events-none absolute left-0 top-4 hidden -rotate-12 animate-floaty lg:block" aria-hidden><Avatar index={0} size={76} /></span>
         <span className="pointer-events-none absolute right-0 top-4 hidden rotate-12 animate-floaty lg:block" aria-hidden><Avatar index={2} size={76} /></span>
         <p className="rounded-full border-[3px] border-ink bg-white px-4 py-1 text-xs font-extrabold uppercase tracking-widest shadow-chunk-sm">Your friends. Questionable art.</p>
-        <h1 className="flex flex-wrap justify-center gap-x-5 font-display text-[clamp(3.8rem,10vw,7rem)] leading-[.95]" aria-label="Prompt Party" style={{ WebkitTextStroke: '7px #17141F', paintOrder: 'stroke fill', textShadow: '0 6px 0 #17141F' }}>
+        <h1 className="flex flex-wrap justify-center gap-x-5 font-display text-[clamp(2.9rem,10vw,7rem)] leading-[.95]" aria-label="Prompt Party" style={{ WebkitTextStroke: '7px #17141F', paintOrder: 'stroke fill', textShadow: '0 6px 0 #17141F' }}>
           <span className="-rotate-3 text-white">Prompt</span><span className="rotate-2 text-sun">Party</span>
         </h1>
         <p className="max-w-lg text-base font-bold sm:text-lg">Make ridiculous AI art. Blame your friends. Play again.</p>
         <div className="flex flex-wrap justify-center gap-x-5 gap-y-1 text-sm font-extrabold"><span>👥 2–8 players</span><span>🏆 3 rounds</span><span>✨ No accounts</span></div>
       </header>
 
-      {!g.configured && <p className="chunk border-tomato p-4 font-bold" role="alert">Add SUPABASE_URL and SUPABASE_ANON_KEY to .env.local, then restart to connect your party.</p>}
+      {!g.configured && <p className="chunk border-tomato p-4 font-bold" role="alert">This party is offline right now — try again in a bit.</p>}
 
       <div className="chunk flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:gap-5 sm:px-6">
         <label htmlFor="nick" className="shrink-0 text-lg font-extrabold">First, your nickname</label>

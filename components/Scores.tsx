@@ -18,12 +18,14 @@ export default function Scores({ g }: { g: GameApi }) {
 
       <Leaderboard players={s.players} delta={s.roundDelta} meId={g.meId} />
 
-      {g.isHost && (
+      {g.isHost ? (
         <div className="mt-auto flex justify-center pb-2">
           <Button small tone="white" onClick={g.skip}>
             {last ? 'See the winner' : 'Next round'}
           </Button>
         </div>
+      ) : (
+        <p className="mt-auto pb-2 text-center text-base font-extrabold">Waiting for the host…</p>
       )}
     </div>
   );

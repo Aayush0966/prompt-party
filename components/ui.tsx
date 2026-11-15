@@ -109,7 +109,12 @@ export function RoundPips({ round, total }: { round: number; total: number }) {
         {Array.from({ length: total }, (_, i) => (
           <span
             key={i}
-            className={cx('h-5 w-5 rounded-full border-[3px] border-ink', i < round ? 'bg-ink' : 'bg-white')}
+            className={cx(
+              'h-5 w-5 rounded-full border-[3px] border-ink',
+              // Completed rounds only: round is 1-based, so round 1 has no
+              // completed pips. The current round gets its own highlight.
+              i < round - 1 ? 'bg-ink' : i === round - 1 ? 'scale-125 bg-sun' : 'bg-white',
+            )}
           />
         ))}
       </div>
@@ -144,7 +149,7 @@ export function AnimatedNumber({ value, duration = 900 }: { value: number; durat
 export function MiniBoard({ players, meId }: { players: Player[]; meId: string }) {
   const sorted = [...players].sort((a, b) => b.score - a.score);
   return (
-    <div className="no-scrollbar flex gap-2 overflow-x-auto px-4 pb-2 pt-1" aria-label="Scoreboard">
+    <div className="no-scrollbar flex gap-2 overflow-x-auto px-4 pb-2 pt-1" aria-label="Scoreboard" tabIndex={0} role="region">
       {sorted.map((p) => (
         <div
           key={p.id}

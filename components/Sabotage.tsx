@@ -6,8 +6,8 @@ import { Avatar, Button, TimerRing } from './ui';
 
 export default function Sabotage({ g }: { g: GameApi }) {
   const s = g.view!.state;
-  const [chosenOwner, setOwner] = useRoomDraft(`${s.code}_${s.round}_target`);
-  const [twist, setTwist] = useRoomDraft(`${s.code}_${s.round}_twist`);
+  const [chosenOwner, setOwner] = useRoomDraft(`${s.code}_${s.round}_target`, s.gameId);
+  const [twist, setTwist] = useRoomDraft(`${s.code}_${s.round}_twist`, s.gameId);
   const done = s.submitted.includes(g.meId);
   const prompts = g.privateRound?.round === s.round ? g.privateRound.prompts || [] : [];
   // Start with a valid target so choosing a twist is enough to enable submission.

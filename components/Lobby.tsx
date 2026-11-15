@@ -1,7 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { GameApi } from '@/lib/useGame';
+import { clearDraftsForRoom, bumpGameEpoch } from '@/lib/useRoomDraft';
 import ModeSelect from './ModeSelect';
 import { Avatar, Button, Dots } from './ui';
 
@@ -12,7 +13,17 @@ export default function Lobby({ g }: { g: GameApi }) {
   const s = g.view!.state;
   const [copied, setCopied] = useState(false);
   const host = s.players.find((p) => p.id === s.hostId);
-  const enough = s.players.length >= 2;
+  const onlineCount = s.players.filter((p) => p.online).length;
+  const enough = onlineCount >= 2;
+
+  // Entering the lobby means a fresh game (or a first join): drop any drafts
+  // left over from a previous game in this room code and start a new epoch,
+  // so non-hosts get clean drafts even though they never pressed Play Again.
+  useEffect(() => {
+    clearDraftsForRoom(s.code);
+    bumpGameEpoch(s.code);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const copy = async () => {
     const link = `${window.location.origin}/?join=${s.code}`;
@@ -39,7 +50,7 @@ export default function Lobby({ g }: { g: GameApi }) {
           {s.code.split('').map((ch, i) => (
             <span
               key={i}
-              className={`chunk flex h-[92px] w-[70px] animate-pop items-center justify-center font-display text-6xl ${TILE_COLORS[i]} ${TILE_ROT[i]}`}
+              className={`chunk flex h-[72px] w-[56px] animate-pop items-center justify-center font-display text-5xl sm:h-[92px] sm:w-[70px] sm:text-6xl ${TILE_COLORS[i]} ${TILE_ROT[i]}`}
               style={{ animationDelay: `${i * 90}ms` }}
             >
               {ch}
@@ -57,11 +68,11 @@ export default function Lobby({ g }: { g: GameApi }) {
         {Array.from({ length: 8 }, (_, i) => {
           const p = s.players[i];
           return p ? (
-            <li key={p.id} className="chunk flex animate-pop flex-col items-center gap-2 px-2 py-4">
+            <li key={p.id} className={`chunk flex animate-pop flex-col items-center gap-2 px-2 py-4 ${p.online ? '' : 'opacity-50'}`}>
               <Avatar index={p.avatar} size={68} className="animate-wiggle" />
               <span className="max-w-full truncate text-lg font-extrabold">{p.name}</span>
               <span className="h-6 text-sm font-bold text-ink/70">
-                {p.id === s.hostId ? 'Host' : p.id === g.meId ? 'You' : ''}
+                {!p.online ? 'Offline' : p.id === s.hostId ? 'Host' : p.id === g.meId ? 'You' : ''}
               </span>
             </li>
           ) : (

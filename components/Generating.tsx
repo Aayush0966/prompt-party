@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { GameApi } from '@/lib/useGame';
-import { Avatar } from './ui';
+import { Avatar, Button } from './ui';
 
 const LINES = [
   'Mixing the paint',
@@ -66,8 +66,16 @@ export default function Generating({ g }: { g: GameApi }) {
 
       {s.demo && (
         <p className="chunk max-w-sm rounded-2xl px-4 py-3 text-sm font-bold shadow-chunk-sm">
-          Using demo art because AI is unavailable. Connect working Cloudflare keys for AI images.
+          Using demo art for this round.
         </p>
+      )}
+
+      {/* Host skip: the engine falls back to demo art for the rest of the
+          round instead of leaving the game wedged in generation. */}
+      {g.isHost && (
+        <Button small tone="white" onClick={g.skip}>
+          Skip / use demo art
+        </Button>
       )}
     </div>
   );

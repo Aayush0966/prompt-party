@@ -1,38 +1,57 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GameApi } from '@/lib/useGame';
-import { useRoomDraft } from '@/lib/useRoomDraft';
+import { useRoomDraft, draftStorageKey } from '@/lib/useRoomDraft';
 import { Button, RoundPips, TimerRing, useNow } from './ui';
+
+// Backing store is 2x the displayed 384px so strokes stay crisp on retina
+// screens; all coordinates and brush sizes are in backing pixels.
+const BACKING = 768;
 
 export default function Draw({ g }: { g: GameApi }) {
   const s = g.view!.state;
   const draftKey = `${s.code}_${s.round}_sketch`;
-  const [draft, setDraft] = useRoomDraft(draftKey);
+  const [draft, setDraft] = useRoomDraft(draftKey, s.gameId);
   const restored = useRef(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
   const sent = useRef(false);
   const [locked, setLocked] = useState(false);
   const [color, setColor] = useState('#17141F');
+  const [eraser, setEraser] = useState(false);
   const [size, setSize] = useState(7);
   const now = useNow();
   const done = locked || s.submitted.includes(g.meId);
-  const clear = () => {
+  const clear = useCallback(() => {
     const ctx = canvas.current?.getContext('2d');
-    if (ctx) { ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 384, 384); }
-  };
-  const save = () => {
+    if (ctx) { ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, BACKING, BACKING); }
+  }, []);
+  // Flatten onto white: a real destination-out eraser leaves transparent
+  // pixels, which would export as black in a JPEG if flattened naively.
+  const flattened = useCallback(() => {
+    const src = canvas.current;
+    if (!src) return '';
+    const flat = document.createElement('canvas');
+    flat.width = BACKING;
+    flat.height = BACKING;
+    const ctx = flat.getContext('2d')!;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, BACKING, BACKING);
+    ctx.drawImage(src, 0, 0);
+    return flat.toDataURL('image/jpeg', 0.65);
+  }, []);
+  const save = useCallback(() => {
     if (!canvas.current || !restored.current) return;
-    const image = canvas.current.toDataURL('image/jpeg', 0.65);
+    const image = flattened();
     setDraft(image);
-    try { sessionStorage.setItem(`pp_draft_${draftKey}`, image); } catch { /* Storage unavailable. */ }
-  };
+    try { sessionStorage.setItem(draftStorageKey(draftKey, s.gameId), image); } catch { /* Storage unavailable. */ }
+  }, [draftKey, flattened, setDraft, s.gameId]);
   useEffect(() => {
     let active = true;
     clear();
     if (draft) {
       const image = new Image();
-      image.onload = () => { if (active) { canvas.current?.getContext('2d')?.drawImage(image, 0, 0, 384, 384); restored.current = true; } };
+      image.onload = () => { if (active) { canvas.current?.getContext('2d')?.drawImage(image, 0, 0, BACKING, BACKING); restored.current = true; } };
       image.onerror = () => { restored.current = true; };
       image.src = draft;
     } else restored.current = true;
@@ -43,32 +62,43 @@ export default function Draw({ g }: { g: GameApi }) {
   useEffect(() => {
     window.addEventListener('pagehide', save);
     return () => window.removeEventListener('pagehide', save);
-  });
-  const submit = () => {
+  }, [save]);
+  const submit = useCallback(() => {
     if (sent.current || done || !canvas.current || !restored.current) return;
     save();
     sent.current = true;
     setLocked(true);
     drawing.current = false;
-    g.submitSketch(canvas.current.toDataURL('image/jpeg', 0.65));
-  };
-  useEffect(() => { if (now >= g.view!.deadline) submit(); });
+    g.submitSketch(flattened());
+  }, [done, flattened, g.submitSketch, save]);
+  useEffect(() => { if (now >= g.view!.deadline) submit(); }, [now, submit, g.view]);
   const point = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const bounds = e.currentTarget.getBoundingClientRect();
-    return [(e.clientX - bounds.left) * 384 / bounds.width, (e.clientY - bounds.top) * 384 / bounds.height];
+    return [(e.clientX - bounds.left) * BACKING / bounds.width, (e.clientY - bounds.top) * BACKING / bounds.height];
+  };
+  const strokeStyle = (ctx: CanvasRenderingContext2D) => {
+    // A real eraser: destination-out removes ink instead of painting white
+    // over it (which would smear over other strokes and the AI remake).
+    ctx.globalCompositeOperation = eraser ? 'destination-out' : 'source-over';
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = size * 2;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
   };
   return <div className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-4 px-4 py-4">
     <header className="flex items-center justify-between"><RoundPips round={s.round} total={s.totalRounds} /><TimerRing deadline={g.view!.deadline} duration={s.duration} /></header>
     <section className="chunk p-4 text-center"><p className="font-bold">Your secret drawing challenge</p><h1 className="font-display text-4xl">{g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving subject…'}</h1><p className="font-bold">20 seconds. Draw badly. No letters!</p></section>
-    <canvas ref={canvas} width={384} height={384} aria-label="Drawing canvas. Drag to draw your secret subject." className="chunk mx-auto aspect-square w-full max-w-[384px] touch-none bg-white" onPointerDown={e => {
+    <canvas ref={canvas} width={BACKING} height={BACKING} aria-label="Drawing canvas. Drag to draw your secret subject." className="chunk mx-auto aspect-square w-full max-w-[384px] touch-none bg-white" onPointerDown={e => {
       if (done || !restored.current || now >= g.view!.deadline) return;
       e.currentTarget.setPointerCapture(e.pointerId); drawing.current = true;
       const ctx = e.currentTarget.getContext('2d')!; const [x, y] = point(e);
-      ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = size; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-      ctx.beginPath(); ctx.arc(x, y, size / 2, 0, Math.PI * 2); ctx.fill(); ctx.beginPath(); ctx.moveTo(x, y);
+      strokeStyle(ctx);
+      ctx.beginPath(); ctx.arc(x, y, size, 0, Math.PI * 2); ctx.fill(); ctx.beginPath(); ctx.moveTo(x, y);
     }} onPointerMove={e => { if (!drawing.current || done) return; const ctx = e.currentTarget.getContext('2d')!; const [x, y] = point(e); ctx.lineTo(x, y); ctx.stroke(); }} onPointerUp={() => { drawing.current = false; save(); }} onPointerCancel={() => { drawing.current = false; save(); }} />
     <div className="flex flex-wrap justify-center gap-2">
-      {['#17141F', '#FF4D4D', '#3DB8FF', '#31D6A0', '#FFD21F', '#ffffff'].map(c => <button type="button" key={c} disabled={done} onClick={() => setColor(c)} aria-label={c === '#ffffff' ? 'Eraser' : `Ink ${c}`} aria-pressed={color === c} className={`h-10 w-10 rounded-full border-[3px] border-ink ${color === c ? 'ring-4 ring-white' : ''}`} style={{ background: c }} />)}
+      {['#17141F', '#FF4D4D', '#3DB8FF', '#31D6A0', '#FFD21F'].map(c => <button type="button" key={c} disabled={done} onClick={() => { setColor(c); setEraser(false); }} aria-label={`Ink ${c}`} aria-pressed={!eraser && color === c} className={`h-10 w-10 rounded-full border-[3px] border-ink ${!eraser && color === c ? 'ring-4 ring-white' : ''}`} style={{ background: c }} />)}
+      <button type="button" disabled={done} onClick={() => setEraser(v => !v)} aria-label="Eraser" aria-pressed={eraser} className={`flex h-10 w-10 items-center justify-center rounded-full border-[3px] border-ink bg-white text-lg ${eraser ? 'ring-4 ring-white' : ''}`}>🧽</button>
       <label className="flex items-center gap-2 font-bold">Brush <select aria-label="Brush size" disabled={done} value={size} onChange={e => setSize(Number(e.target.value))}><option value={4}>Thin</option><option value={7}>Medium</option><option value={16}>Thick</option></select></label>
       <Button small disabled={done} onClick={() => { clear(); save(); }}>Clear</Button>
     </div>
