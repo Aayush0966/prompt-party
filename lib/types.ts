@@ -33,6 +33,9 @@ export interface RevealData {
 export interface GameState {
   discussion: { id: string; player: string; text: string }[];
   mode: GameMode;
+  // Unique per game (changes on Play Again). Drafts are keyed by it so a
+  // previous game's saved prompt/vote cannot leak into the next game.
+  gameId: string;
   activeEntry: { owner: string; prompt: string; twist: string } | null;
   choices: string[];
   imageOwners: Record<string, string>;
