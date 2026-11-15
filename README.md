@@ -30,10 +30,15 @@ fully playable. The same fallback is used if a single Workers AI call fails.
 No database tables are needed. The game only uses Realtime Broadcast and Presence on public
 channels, which Supabase allows by default.
 
+Changing the Supabase variables in Vercel requires a redeploy: `next.config.mjs`
+inlines them into the client bundle at build time, so new values only take effect
+on the next deploy.
+
 ## How a game works
 
 1. The host creates a room. Friends join with the 4-letter code or the invite link, using a nickname only.
-2. 2 to 8 players, 3 rounds. Each round everyone writes a prompt for the same challenge in 60 seconds.
+2. 2 to 8 players, 3 rounds — Classic, Sabotage and Impostor need at least 3 players to start;
+   Draw Bad needs at least 2. Each round everyone writes a prompt for the same challenge in 60 seconds.
    The round ends early once everyone locks in.
 3. The host's browser calls `/api/generate` for every prompt in parallel.
 4. Pictures appear one at a time and anonymously. Everyone except the author picks who wrote it (15 seconds).
@@ -45,10 +50,15 @@ player they fooled.
 
 ## How it is built
 
-- **Host-authoritative.** The host's browser runs `lib/engine.ts`, which owns the game state, the
-  timers and the secrets (who made which picture, and the prompts). It broadcasts state over a
-  Supabase Realtime channel. Players send prompts and guesses back to the host. Authors and prompts
-  are only included in the state at the reveal.
+- **No server-side authority.** There is no backend game server. The host's
+  browser runs `lib/engine.ts`, which owns the game state, the timers and the
+  secrets (who made which picture, and the prompts). It broadcasts state over a
+  Supabase Realtime channel. Players send prompts and guesses back to the host.
+  Authors and prompts are only included in the state at the reveal. Clients
+  trust whatever the host broadcasts; only the host can send engine state
+  (host-gating), which stops a guest from driving the game but does not stop a
+  determined player with dev tools from reading the shared channel. This is a
+  trusted-friends game, not a secure one.
 - **Images** are shrunk to 512px JPEG in the host's browser and sent to everyone in small chunks, to
   stay under Realtime message limits.
 - **`lib/useGame.ts`** wires the engine and the channel into React.
@@ -58,17 +68,68 @@ player they fooled.
 - Refreshing the same tab automatically restores the room. Host game state is checkpointed in session storage; returning players rejoin with their existing identity. A temporary disconnect gets a 20-second grace period. Explicit Leave closes the host’s room immediately. There is no host migration.
 - Players who lose connection are skipped and can rejoin the same room while the game is running.
 - This is built for friends, not for competitive integrity. Because everything travels over the same
-  broadcast channel, someone with dev tools open could work out who drew what.
-- `/api/generate` has no rate limiting. Add one before putting it on the open internet with a real key.
+  broadcast channel, someone with dev tools open could work out who drew what. See
+  "Security / rate limiting" below.
+
+## Security / rate limiting
+
+- `/api/generate` is protected by a per-IP sliding-window rate limit: **20 requests
+  per IP per 60 seconds** (sized for an 8-player round generating 8 images at once).
+  Requests over the limit get a `429` response with a `Retry-After` header.
+  This caps how fast one caller can burn the Workers AI quota, but it is not
+  authentication — anyone who can reach the endpoint can still spend quota up
+  to the limit. The limit is in-memory per server instance, so it resets on
+  redeploy and does not aggregate across instances.
+- There is no server-side authority over game state (see "How it is built"):
+  the host's browser runs the engine and clients trust its broadcasts.
+  Host-gating keeps guests from sending engine state, but anyone with dev tools
+  open on the shared Realtime channel can read private assignments.
+- The Supabase anon key is public by design. No database rows are stored, so
+  row-level security does not apply — the game uses only Realtime Broadcast and
+  Presence on public channels.
 
 ## Files
 
 ```
-app/api/generate/route.ts   Workers AI call, with demo fallback
-lib/engine.ts               Game state machine (runs on the host)
-lib/useGame.ts              Realtime channel + React state
-lib/demo.ts                 Demo drawings
-components/                 One file per game screen, plus ui.tsx
+app/page.tsx                    Home, lobby, and game screens (via components/)
+app/layout.tsx                  Root layout
+app/globals.css                 Tailwind styles
+app/api/generate/route.ts       Workers AI call, with demo fallback
+lib/engine.ts                   Game state machine (runs on the host)
+lib/useGame.ts                  Realtime channel + React state
+lib/demo.ts                     Demo drawings
+lib/types.ts                    Shared types
+lib/modes.ts                    Party-mode definitions and rules
+lib/challenges.ts               Round challenges and Impostor word pairs
+lib/image.ts                    Image shrinking / chunking helpers
+lib/avatars.ts                  Player avatar helpers
+lib/navigation.ts               Invite-link and room navigation helpers
+lib/session.ts                  Session-storage checkpoints and recovery
+lib/useRoomDraft.ts             Per-tab drafts (prompts, sketches, guesses, votes)
+lib/supabase.ts                 Supabase client
+lib/util.ts                     Small shared utilities
+components/Draw.tsx             Draw Bad canvas screen
+components/Sabotage.tsx         Sabotage target/twist screen
+components/Impostor.tsx         Impostor discussion and voting screens
+components/Write.tsx            Prompt-writing screen
+components/Guess.tsx            Guessing screen
+components/Reveal.tsx           Reveal screen
+components/Generating.tsx       Image-generation waiting screen
+components/Game.tsx             Game screen router
+components/Home.tsx             Home / create-and-join screen
+components/Lobby.tsx            Lobby screen
+components/ModeSelect.tsx       Party-mode picker
+components/JoinInvite.tsx       Invite-link join screen
+components/Final.tsx            Winner / confetti screen
+components/Scores.tsx           Round results and leaderboard
+components/RoomNav.tsx          Quit-to-menu navigation
+components/ui.tsx               Shared UI primitives
+tests/game.cjs                  Engine transitions, scoring, privacy, timeouts, API contracts
+next.config.mjs                 Inlines Supabase env vars into the client bundle at build time
+tailwind.config.ts              Tailwind configuration
+postcss.config.mjs              PostCSS configuration
+tsconfig.json                   TypeScript configuration
+package.json                    Scripts and dependencies
 ```
 
 ## Party modes
@@ -80,31 +141,42 @@ structure, and confetti finish. Classic retains the rules and scoring above.
 
 - **Sabotage Party:** write for 60 seconds, then secretly select another player's
   prompt and add a preset or custom twist (up to 60 characters) in 25 seconds.
-  Each player makes one sabotage; multiple players can target the same prompt.
-  Every sabotage becomes its own image. The original author, prompt, and twist
-  appear before guessing; the saboteur stays hidden until reveal. Correct guesses
-  earn 100–150 points; a sabotage nobody identifies earns its saboteur 100.
-  Missing prompts and sabotages receive automatic fallbacks when time expires.
+  Each player makes one sabotage; each prompt can be targeted by at most one
+  saboteur. Every sabotage becomes its own image. The original author, prompt,
+  and twist stay hidden until reveal — guessing only asks who added the twist.
+  Correct guesses earn 100–150 points; a sabotage nobody identifies earns its
+  saboteur 100. Missing prompts and sabotages receive automatic fallbacks when
+  time expires; automatic entries earn no owner points.
 - **Draw Bad, AI Ruins It:** each player receives a different secret subject as
   their drawing challenge. Draw on the touch/mouse/pen canvas in 20 seconds, using
   colors, brush sizes, clear, and eraser. The canvas submits automatically at the
   deadline. Others choose the intended subject from four options. Correct guesses
   earn 100–150 points; an unguessed drawing earns its creator 100. Reveal shows
-  the subject and original sketch beside the finished image. Blank submissions
-  remain playable using mystery demo art.
+  the subject and original sketch beside the finished image. A player who draws
+  nothing gets no picture when others did; if nobody draws at all, everyone
+  gets a subject image marked as demo (no owner points) so the round still plays.
 - **The Impostor:** everyone privately receives one word; one random player gets
   a related but different word. Nobody is told their role. Write for 60 seconds,
   inspect all attributed images and discuss in party chat for 30 seconds, then
   secretly vote for 20 seconds. A unique highest vote catches the impostor only
-  if it names them. Ties/no votes let the impostor survive. A successful team
-  earns 200 each; a surviving impostor earns 300. Roles rotate without repeats
-  until everyone has been impostor; with two players, roles alternate. Incomplete
-  votes expire automatically. Rejoining players receive their current secret again.
+  if it names them. Ties let the impostor survive; if nobody votes at all, no
+  one earns the impostor bonus. A successful team earns 200 each; a surviving
+  impostor earns 300. Roles rotate without repeats until everyone has been
+  impostor. Incomplete votes expire automatically. Rejoining players receive
+  their current secret again.
 
 Sketches are sent as 384px JPEG inputs to Workers AI's
 `@cf/black-forest-labs/flux-2-klein-4b`, using multipart `input_image_0` uploads.
-Text modes retain `@cf/black-forest-labs/flux-1-schnell`. This follows
-[Cloudflare's image editing API](https://developers.cloudflare.com/changelog/39/).
+Text modes retain `@cf/black-forest-labs/flux-1-schnell`. This is the multipart
+input-image pattern Cloudflare documents for FLUX.2 on Workers AI
+([announcement](https://blog.cloudflare.com/flux-2-workers-ai/)).
+
+Draw img2img verified live 2026-11-16 against the deployed endpoint: a red-circle
+sketch (with the word TEST in it) came back as the same-geometry circle with TEST
+preserved, and a green-triangle sketch with HELLO came back the same way, so
+`input_image_0` is genuinely honoured. One quirk: the model preserves the
+sketch's shape and embedded text faithfully but re-colours it (red became blue,
+green became red) — the prompt's colour is not respected.
 No additional environment variables or Supabase tables are required. Without AI
 credentials (or on a provider failure), sketch rounds use a local makeover of the
 actual drawing; other rounds use the existing generated demo art. The game labels
@@ -114,7 +186,9 @@ Private words and prompt selections are delivered only to their intended screen,
 not included in public game snapshots. As with Classic, this is a trusted-friends
 browser-hosted game: targeted messages still travel over the room's shared
 Broadcast channel and can be inspected with developer tools. Keep the host tab open between games; refreshing it is supported.
-New modes end early if fewer than two players remain connected at a round boundary.
+A game ends early if fewer than its mode's minimum players remain connected at
+a round boundary (3 for Classic/Sabotage/Impostor, 2 for Draw Bad); a drop below
+the minimum mid-round also ends the game once the round is in progress.
 
 ## Validation
 
@@ -129,13 +203,16 @@ Tests use a simulated clock and mocked Workers AI; they never send paid AI calls
 ### Refresh and sabotage recovery
 
 The host saves room membership, mode, private assignments, prompts, twists,
-images, guesses, scores, and absolute timer deadlines after each state change.
-Refreshing restores the saved engine and re-arms its current phase. An interrupted
-image generation batch is retried. Player tabs remember the room code and nickname
-and automatically rejoin. Prompt drafts, sketch drafts, twist choices, guesses,
-and votes survive refresh in that same tab. Explicit Leave clears room recovery
-and its drafts. This uses browser session storage, so clearing browser storage or
-closing the tab ends that tab's recovery session.
+images, guesses, scores, and absolute timer deadlines on every phase change,
+submission, and vote (and at most once a second otherwise, to keep the
+session-storage checkpoint small). Refreshing restores the saved engine and
+re-arms its current phase. An interrupted image generation batch is retried; a
+stuck generation is skipped automatically after 150 seconds, or sooner by the
+host's Skip button in the Generating screen. Player tabs remember the room code
+and nickname and automatically rejoin. Prompt drafts, sketch drafts, twist
+choices, guesses, and votes survive refresh in that same tab. Explicit Leave
+clears room recovery and its drafts. This uses browser session storage, so
+clearing browser storage or closing the tab ends that tab's recovery session.
 
 Sabotage now preselects a valid target and previews the original prompt with the
 chosen twist. Missing private prompt messages are automatically requested again,
