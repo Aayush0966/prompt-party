@@ -12,6 +12,9 @@ const { POST, __resetRateLimits } = require('../app/api/generate/route.ts');
 const { demoImage, demoSketch } = require('../lib/demo.ts');
 const { SUBJECTS } = require('../lib/modes.ts');
 const sketch = 'data:image/jpeg;base64,/9j/2Q==';
+// Route tests must never reach a real GPU relay, Cloudflare or Pollinations.
+for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS']) delete process.env[key];
+const offline = async () => { throw new Error('offline'); };
 
 function fixture(mode = 'classic', count = 3) {
   const realSet = global.setTimeout, realClear = global.clearTimeout, realFetch = global.fetch, realNow = Date.now;
@@ -231,29 +234,29 @@ test('Room limits reject a ninth player and require two before starting', () => 
   } finally { f.restore(); }
 });
 
-test('Generate API preserves Classic JSON, sends sketch multipart and provides safe demo fallbacks', async () => {
+test('Generate API preserves Classic JSON, sends sketch multipart and answers 503 instead of demo art', async () => {
   const originalFetch = global.fetch;
   const account = process.env.CLOUDFLARE_ACCOUNT_ID, token = process.env.CLOUDFLARE_API_TOKEN;
   const request = body => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   try {
     delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_API_TOKEN;
+    global.fetch = offline;
     let res = await POST(request({ prompt: 'mystery', sketch }));
-    let json = await res.json(); assert.equal(json.demo, true);
-    assert.ok(decodeURIComponent(json.image).includes(sketch));
+    let json = await res.json(); assert.equal(res.status, 503); assert.deepEqual(json, { error: 'ai-unavailable' });
     res = await POST(request({ prompt: 'mystery', sketch: 'https://bad' })); assert.equal(res.status, 400);
     res = await POST(request({})); assert.equal(res.status, 400);
     process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account'; process.env.CLOUDFLARE_API_TOKEN = 'test-token';
     const calls = [];
     global.fetch = async (url, init) => { calls.push({ url, init }); return Response.json({ result: { image: 'encoded-image' } }); };
     res = await POST(request({ prompt: 'dragon' })); json = await res.json();
-    assert.equal(json.demo, false); assert.ok(calls[0].url.endsWith('/@cf/black-forest-labs/flux-1-schnell'));
+    assert.equal(json.demo, false); assert.equal(json.provider, 'workers-ai'); assert.ok(calls[0].url.endsWith('/@cf/black-forest-labs/flux-1-schnell'));
     assert.deepEqual(JSON.parse(calls[0].init.body), { prompt: 'dragon', steps: 4 });
     await POST(request({ prompt: 'finish this sketch', sketch }));
     const call = calls[1]; assert.ok(call.url.endsWith('/@cf/black-forest-labs/flux-2-klein-4b'));
     assert.ok(call.init.body instanceof FormData); assert.ok(call.init.body.get('input_image_0') instanceof Blob);
     assert.equal(call.init.body.get('prompt'), 'finish this sketch'); assert.equal(call.init.headers['Content-Type'], undefined);
     global.fetch = async () => { throw new Error('offline'); };
-    res = await POST(request({ prompt: 'mystery', sketch })); assert.equal((await res.json()).demo, true);
+    res = await POST(request({ prompt: 'mystery', sketch })); assert.equal(res.status, 503);
   } finally {
     global.fetch = originalFetch;
     if (account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = account;
@@ -599,16 +602,18 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
 
 test('Generate API rate-limits per IP with 429 + Retry-After, spares other IPs, and resets after the window', async () => {
   const account = process.env.CLOUDFLARE_ACCOUNT_ID, token = process.env.CLOUDFLARE_API_TOKEN;
-  const realNow = Date.now;
+  const realNow = Date.now, realFetch = global.fetch;
   let clock = 200000;
   Date.now = () => clock;
   const request = (ip, body) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body) });
   try {
     __resetRateLimits();
     delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_API_TOKEN;
+    global.fetch = offline;
+    // With every provider down these answer 503, so "allowed" means "not 429".
     for (let i = 0; i < 20; i++) {
       const res = await POST(request('203.0.113.1', { prompt: 'mystery' }));
-      assert.equal(res.status, 200, `request ${i + 1} from the same IP is allowed`);
+      assert.notEqual(res.status, 429, `request ${i + 1} from the same IP is allowed`);
     }
     const limited = await POST(request('203.0.113.1', { prompt: 'mystery' }));
     assert.equal(limited.status, 429);
@@ -617,12 +622,13 @@ test('Generate API rate-limits per IP with 429 + Retry-After, spares other IPs, 
     assert.ok(Number.isFinite(retryAfter) && retryAfter >= 1 && retryAfter <= 60);
     // A different IP is unaffected.
     const other = await POST(request('203.0.113.2', { prompt: 'mystery' }));
-    assert.equal(other.status, 200);
+    assert.notEqual(other.status, 429);
     // After the window passes, the limited IP is allowed again.
     clock += 61_000;
     const after = await POST(request('203.0.113.1', { prompt: 'mystery' }));
-    assert.equal(after.status, 200);
+    assert.notEqual(after.status, 429);
   } finally {
+    global.fetch = realFetch;
     Date.now = realNow;
     __resetRateLimits();
     if (account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = account;
@@ -632,28 +638,31 @@ test('Generate API rate-limits per IP with 429 + Retry-After, spares other IPs, 
 
 test('Generate API rejects prompts over 300 chars and oversized bodies', async () => {
   const account = process.env.CLOUDFLARE_ACCOUNT_ID, token = process.env.CLOUDFLARE_API_TOKEN;
+  const realFetch = global.fetch;
   const request = (ip, body, extraHeaders = {}) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip, ...extraHeaders }, body: typeof body === 'string' ? body : JSON.stringify(body) });
   try {
     __resetRateLimits();
     delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_API_TOKEN;
-    // 301 chars is rejected; exactly 300 is accepted (demo fallback, no keys).
+    global.fetch = offline;
+    // 301 chars is rejected; exactly 300 is accepted, then 503 because no provider answers.
     let res = await POST(request('203.0.113.10', { prompt: 'x'.repeat(301) }));
     assert.equal(res.status, 400);
     res = await POST(request('203.0.113.10', { prompt: 'x'.repeat(300) }));
-    assert.equal(res.status, 200);
-    assert.equal((await res.json()).demo, true);
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).error, 'ai-unavailable');
     // A body over ~120KB is rejected before JSON parsing.
     const bigBody = JSON.stringify({ prompt: 'x'.repeat(130000) });
     res = await POST(request('203.0.113.11', bigBody, { 'Content-Length': String(Buffer.byteLength(bigBody)) }));
     assert.equal(res.status, 413);
   } finally {
+    global.fetch = realFetch;
     __resetRateLimits();
     if (account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = account;
     if (token === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = token;
   }
 });
 
-test('Demo fallbacks never reveal the prompt or sabotage twist, and carry a demoReason', async () => {
+test('Client demo art never reveals the prompt or twist, and the API never returns demo art', async () => {
   const account = process.env.CLOUDFLARE_ACCOUNT_ID, token = process.env.CLOUDFLARE_API_TOKEN;
   const originalFetch = global.fetch;
   const request = (ip, body) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body) });
@@ -669,23 +678,20 @@ test('Demo fallbacks never reveal the prompt or sabotage twist, and carry a demo
     assert.ok(!svg.includes('purple dragon'));
     assert.ok(svg.includes('Mystery image'));
     assert.ok(!decodeURIComponent(demoSketch(sketch)).includes(secret));
-    // Via the route, no-keys fallback.
+    // Via the route, no keys and no GPU: 503, and no image at all.
     delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_API_TOKEN;
+    global.fetch = offline;
     let res = await POST(request('203.0.113.20', { prompt: sabotaged }));
     let json = await res.json();
-    assert.equal(json.demo, true);
-    assert.equal(json.demoReason, 'no-keys');
-    assert.ok(!decodeURIComponent(json.image).includes(secret));
-    assert.ok(!decodeURIComponent(json.image).includes(twist));
-    // Via the route, provider-error fallback.
+    assert.equal(res.status, 503);
+    assert.deepEqual(json, { error: 'ai-unavailable' });
+    // Via the route, provider-error: Workers AI and Pollinations both fail.
     process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account'; process.env.CLOUDFLARE_API_TOKEN = 'test-token';
     global.fetch = async () => { throw new Error('boom'); };
     res = await POST(request('203.0.113.21', { prompt: sabotaged }));
     json = await res.json();
-    assert.equal(json.demo, true);
-    assert.equal(json.demoReason, 'provider-error');
-    assert.ok(!decodeURIComponent(json.image).includes(secret));
-    assert.ok(!decodeURIComponent(json.image).includes(twist));
+    assert.equal(res.status, 503);
+    assert.equal(json.image, undefined);
     // Sketch branch still sends steps=4 with the verified input_image_0 field.
     const calls = [];
     global.fetch = async (url, init) => { calls.push({ url, init }); return Response.json({ result: { image: 'encoded-image' } }); };
@@ -823,30 +829,307 @@ test('Generate API falls back to Pollinations for text prompts when Workers AI f
     let res = await POST(request('203.0.113.30', { prompt: 'a red apple' }));
     let json = await res.json();
     assert.equal(json.demo, false);
+    assert.equal(json.provider, 'pollinations');
     assert.equal(json.image, `data:image/jpeg;base64,${Buffer.from('fake-jpeg-bytes').toString('base64')}`);
     assert.ok(calls.some((u) => u.includes('pollinations.ai/prompt/a%20red%20apple')));
     // Sketch prompt: the fallback must never run — a fresh picture of the
-    // subject would give the draw-mode answer away. Demo art keeps the sketch.
+    // subject would give the draw-mode answer away. Nothing answers: 503.
     calls.length = 0;
     res = await POST(request('203.0.113.31', { prompt: 'finish this sketch', sketch }));
     json = await res.json();
-    assert.equal(json.demo, true);
-    assert.equal(json.demoReason, 'provider-error');
-    assert.ok(decodeURIComponent(json.image).includes(sketch));
+    assert.equal(res.status, 503);
+    assert.deepEqual(json, { error: 'ai-unavailable' });
     assert.ok(!calls.some((u) => u.includes('pollinations')));
-    // Both providers down: demo art, still provider-error.
+    // Both providers down for a text prompt: 503 as well.
     global.fetch = async (url) => {
       if (String(url).includes('pollinations')) return { ok: false, status: 500, headers: new Headers(), arrayBuffer: async () => Buffer.from('') };
       throw new Error('Workers AI returned 429');
     };
     res = await POST(request('203.0.113.32', { prompt: 'a red apple' }));
     json = await res.json();
-    assert.equal(json.demo, true);
-    assert.equal(json.demoReason, 'provider-error');
+    assert.equal(res.status, 503);
+    assert.equal(json.error, 'ai-unavailable');
   } finally {
     global.fetch = originalFetch;
     __resetRateLimits();
     if (account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = account;
     if (token === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = token;
   }
+});
+
+// ---------- friend-hosted GPU workers (relay) ----------
+
+const RELAY = 'https://relay.test';
+const CF = 'https://api.cloudflare.com';
+const POLL = 'https://image.pollinations.ai';
+const GPU_KEYS = ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'];
+const ok = (body) => async () => Response.json(body);
+const fails = (status, body) => async () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const pollinationsJpeg = async () => new Response(Buffer.from('pollinations-jpeg'), { headers: { 'Content-Type': 'image/jpeg' } });
+const gpuRequest = (ip, body) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body) });
+
+// Runs fn with a relay and Cloudflare configured and every outbound call recorded.
+// handlers maps a URL prefix to a responder. Unmatched URLs throw, like an outage.
+async function withProviders(handlers, fn, env = {}) {
+  const realFetch = global.fetch;
+  const saved = Object.fromEntries(GPU_KEYS.map((key) => [key, process.env[key]]));
+  Object.assign(process.env, { RELAY_URL: RELAY, PARTY_ROOM_CODE: 'room-secret', CLOUDFLARE_ACCOUNT_ID: 'test-account', CLOUDFLARE_API_TOKEN: 'test-token' }, env);
+  const calls = [];
+  global.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    const match = Object.keys(handlers).find((prefix) => String(url).startsWith(prefix));
+    if (!match) throw new Error(`no provider at ${url}`);
+    return handlers[match](init);
+  };
+  __resetRateLimits();
+  try {
+    return await fn(calls);
+  } finally {
+    global.fetch = realFetch;
+    __resetRateLimits();
+    for (const key of GPU_KEYS) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+  }
+}
+
+test('A friend GPU answers a text prompt first, and the room code travels with the job', async () => {
+  await withProviders({ [RELAY]: ok({ image: 'gpu-jpeg' }), [CF]: ok({ result: { image: 'cf' } }) }, async (calls) => {
+    const res = await POST(gpuRequest('203.0.113.40', { prompt: 'a dragon' }));
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { image: 'data:image/jpeg;base64,gpu-jpeg', demo: false, provider: 'gpu' });
+    assert.equal(calls.length, 1, 'Workers AI is not called when a friend answers');
+    assert.equal(calls[0].url, `${RELAY}/generate`);
+    const body = JSON.parse(calls[0].init.body);
+    assert.equal(body.roomCode, 'room-secret');
+    assert.equal(body.mode, 'text'); assert.equal(body.prompt, 'a dragon');
+    assert.equal(body.width, 512); assert.equal(body.height, 512);
+    assert.ok(Number.isInteger(body.seed) && body.seed >= 0);
+    assert.equal(body.image, undefined);
+  });
+});
+
+test('Sketches go to a friend GPU as img2img and never reach Pollinations', async () => {
+  await withProviders({ [RELAY]: ok({ image: 'gpu-sketch' }) }, async (calls) => {
+    const res = await POST(gpuRequest('203.0.113.41', { prompt: 'finish this sketch', sketch }));
+    assert.equal((await res.json()).provider, 'gpu');
+    const body = JSON.parse(calls[0].init.body);
+    assert.equal(body.mode, 'sketch');
+    assert.equal(body.image, sketch.split(',')[1]);
+  });
+  // Worker and Workers AI both down: 503, and the sketch never goes to Pollinations.
+  await withProviders({ [RELAY]: fails(503, { error: 'worker-failed' }), [CF]: fails(500, { errors: [{ message: 'down' }] }), [POLL]: pollinationsJpeg }, async (calls) => {
+    const res = await POST(gpuRequest('203.0.113.42', { prompt: 'finish this sketch', sketch }));
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: 'ai-unavailable' });
+    assert.ok(calls.some((c) => c.url.startsWith(CF)), 'Workers AI gets the sketch');
+    assert.ok(!calls.some((c) => c.url.startsWith(POLL)), 'Pollinations never sees a sketch');
+  });
+});
+
+test('With no free worker the game falls straight through to Cloudflare', async () => {
+  await withProviders({ [RELAY]: fails(503, { error: 'no-worker' }), [CF]: ok({ result: { image: 'cf-jpeg' } }) }, async (calls) => {
+    const started = Date.now();
+    const json = await (await POST(gpuRequest('203.0.113.43', { prompt: 'a dragon' }))).json();
+    assert.equal(json.provider, 'workers-ai');
+    assert.equal(json.image, 'data:image/jpeg;base64,cf-jpeg');
+    assert.deepEqual(calls.map((c) => new URL(c.url).host), ['relay.test', 'api.cloudflare.com']);
+    assert.ok(Date.now() - started < 5000, 'no worker means no wait');
+  });
+});
+
+test('A worker that never answers is abandoned after the wait and the next provider answers', async () => {
+  const hang = (init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+  await withProviders({ [RELAY]: hang, [CF]: ok({ result: { image: 'cf-jpeg' } }) }, async (calls) => {
+    const json = await (await POST(gpuRequest('203.0.113.44', { prompt: 'a dragon' }))).json();
+    assert.equal(json.provider, 'workers-ai');
+    assert.equal(calls.length, 2);
+  }, { GPU_WAIT_MS: '50' });
+});
+
+test('A relay that rejects the room code counts as no worker', async () => {
+  await withProviders({ [RELAY]: fails(403, { error: 'bad-room-code' }), [CF]: ok({ result: { image: 'cf-jpeg' } }) }, async (calls) => {
+    const json = await (await POST(gpuRequest('203.0.113.45', { prompt: 'a dragon' }))).json();
+    assert.equal(json.provider, 'workers-ai');
+    assert.equal(JSON.parse(calls[0].init.body).roomCode, 'room-secret');
+  });
+});
+
+test('GPU status reports connected friends, stays silent without a relay, and survives a dead relay', async () => {
+  const { GET } = require('../app/api/gpu-status/route.ts');
+  await withProviders({ [RELAY]: ok({ online: 2 }) }, async (calls) => {
+    assert.deepEqual(await (await GET()).json(), { configured: true, online: 2 });
+    assert.equal(calls[0].url, `${RELAY}/status?roomCode=room-secret`);
+  });
+  await withProviders({ [RELAY]: () => { throw new Error('relay down'); } }, async () => {
+    assert.deepEqual(await (await GET()).json(), { configured: true, online: 0 });
+  });
+  await withProviders({}, async (calls) => {
+    assert.deepEqual(await (await GET()).json(), { configured: false, online: 0 });
+    assert.equal(calls.length, 0);
+  }, { RELAY_URL: '' });
+});
+
+// ---------- relay core (relay/src/core.ts) ----------
+
+function fakeClock() {
+  let now = 0, seq = 0;
+  const timers = new Map();
+  return {
+    now: () => now,
+    setTimeout(fn, ms) { const id = ++seq; timers.set(id, { at: now + ms, fn }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    pending: () => timers.size,
+    advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        const next = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next) break;
+        timers.delete(next[0]);
+        now = next[1].at;
+        next[1].fn();
+      }
+      now = end;
+    },
+  };
+}
+
+function fakeSink() {
+  const sink = { messages: [], closed: false, send(data) { sink.messages.push(JSON.parse(data)); }, close() { sink.closed = true; } };
+  return sink;
+}
+
+const jobsSent = (sink) => sink.messages.filter((m) => m.type === 'job');
+const relayJob = (extra = {}) => ({ roomCode: 'room-secret', prompt: 'a dragon', mode: 'text', width: 512, height: 512, seed: 7, ...extra });
+
+test('Relay rejects wrong or missing room codes at every entry point', async () => {
+  const { RelayCore } = require('../relay/src/core.ts');
+  const relay = new RelayCore('room-secret', fakeClock());
+  const sink = fakeSink();
+  const denied = { ok: false, status: 403, error: 'bad-room-code' };
+  assert.equal(relay.connect('wrong', 'w1', sink), false);
+  assert.equal(relay.connect(undefined, 'w1', sink), false);
+  assert.deepEqual(relay.status('nope'), denied);
+  assert.deepEqual(await relay.generate(relayJob({ roomCode: 'wrong' })), denied);
+  const { roomCode, ...noCode } = relayJob();
+  assert.deepEqual(await relay.generate(noCode), denied);
+  assert.ok(relay.connect('room-secret', 'w1', sink));
+  assert.deepEqual(await relay.generate(noCode), denied);
+  assert.equal(jobsSent(sink).length, 0, 'no job reaches a worker without the room code');
+});
+
+test('Relay hands jobs to idle workers round-robin and returns their images', async () => {
+  const { RelayCore } = require('../relay/src/core.ts');
+  const relay = new RelayCore('room-secret', fakeClock());
+  const a = fakeSink(), b = fakeSink();
+  relay.connect('room-secret', 'a', a);
+  relay.connect('room-secret', 'b', b);
+  const first = relay.generate(relayJob({ prompt: 'one' }));
+  const second = relay.generate(relayJob({ prompt: 'two' }));
+  assert.equal(jobsSent(a).length, 1); assert.equal(jobsSent(b).length, 1);
+  assert.equal(jobsSent(a)[0].prompt, 'one'); assert.equal(jobsSent(b)[0].prompt, 'two');
+  relay.receive('a', JSON.stringify({ type: 'result', jobId: jobsSent(a)[0].jobId, image: 'img-a' }));
+  relay.receive('b', JSON.stringify({ type: 'error', jobId: jobsSent(b)[0].jobId, error: 'comfy down' }));
+  assert.deepEqual(await first, { ok: true, image: 'img-a' });
+  assert.deepEqual(await second, { ok: false, status: 503, error: 'worker-failed' });
+
+  relay.receive('a', JSON.stringify({ type: 'ping' }));
+  assert.equal(a.messages.at(-1).type, 'pong');
+
+  const third = relay.generate(relayJob({ prompt: 'sketchy', mode: 'sketch', image: 'c2tldGNo' }));
+  const sent = [...jobsSent(a), ...jobsSent(b)].find((m) => m.prompt === 'sketchy');
+  assert.equal(sent.mode, 'sketch'); assert.equal(sent.image, 'c2tldGNo');
+  const owner = jobsSent(a).includes(sent) ? 'a' : 'b';
+  const other = owner === 'a' ? 'b' : 'a';
+  relay.receive(other, JSON.stringify({ type: 'result', jobId: sent.jobId, image: 'forged' }));
+  relay.receive(owner, JSON.stringify({ type: 'result', jobId: sent.jobId, image: 'img-3' }));
+  assert.deepEqual(await third, { ok: true, image: 'img-3' });
+});
+
+test('Relay fails fast with no-worker, and fails a dropped or silent worker’s job with worker-failed', async () => {
+  const { RelayCore, JOB_TIMEOUT_MS } = require('../relay/src/core.ts');
+  const clock = fakeClock();
+  const relay = new RelayCore('room-secret', clock);
+  assert.deepEqual(await relay.generate(relayJob()), { ok: false, status: 503, error: 'no-worker' });
+  assert.equal(clock.pending(), 0, 'no worker means no timer is armed');
+
+  const dropped = fakeSink();
+  relay.connect('room-secret', 'd', dropped);
+  const lost = relay.generate(relayJob());
+  relay.disconnect('d');
+  assert.deepEqual(await lost, { ok: false, status: 503, error: 'worker-failed' });
+
+  const silent = fakeSink();
+  relay.connect('room-secret', 's', silent);
+  let settled = false;
+  const stuck = relay.generate(relayJob()).then((result) => { settled = true; return result; });
+  clock.advance(JOB_TIMEOUT_MS - 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false, 'still waiting just before the timeout');
+  clock.advance(1);
+  assert.deepEqual(await stuck, { ok: false, status: 503, error: 'worker-failed' });
+});
+
+test('Relay rate-limits each room and drops workers that stop heartbeating', async () => {
+  const { RelayCore, ROOM_LIMIT_MAX, ROOM_LIMIT_WINDOW_MS, WORKER_STALE_MS } = require('../relay/src/core.ts');
+  const clock = fakeClock();
+  const relay = new RelayCore('room-secret', clock);
+  const sink = fakeSink();
+  relay.connect('room-secret', 'w', sink);
+  for (let i = 0; i < ROOM_LIMIT_MAX; i++) {
+    const pending = relay.generate(relayJob({ prompt: `p${i}` }));
+    relay.receive('w', JSON.stringify({ type: 'result', jobId: jobsSent(sink).at(-1).jobId, image: `img${i}` }));
+    assert.deepEqual(await pending, { ok: true, image: `img${i}` });
+  }
+  assert.deepEqual(await relay.generate(relayJob()), { ok: false, status: 429, error: 'rate-limited' });
+
+  clock.advance(ROOM_LIMIT_WINDOW_MS);
+  relay.receive('w', JSON.stringify({ type: 'ping' }));
+  const again = relay.generate(relayJob({ prompt: 'after the window' }));
+  relay.receive('w', JSON.stringify({ type: 'result', jobId: jobsSent(sink).at(-1).jobId, image: 'late' }));
+  assert.deepEqual(await again, { ok: true, image: 'late' });
+
+  const quiet = fakeSink();
+  relay.connect('room-secret', 'q', quiet);
+  clock.advance(WORKER_STALE_MS + 1);
+  relay.receive('w', JSON.stringify({ type: 'ping' }));
+  assert.deepEqual(relay.status('room-secret'), { ok: true, online: 1 });
+  assert.equal(quiet.closed, true, 'a silent worker is closed and dropped');
+});
+
+// ---------- worker graphs (worker/comfy.mjs) ----------
+
+test('Worker graphs are complete FLUX.2 klein 4B workflows, and the model list matches them', async () => {
+  const { textGraph, sketchGraph, OUTPUT_NODE, COMFY_REPO } = await import('../worker/comfy.mjs');
+  const { MODELS } = await import('../worker/models.mjs');
+  const dims = { prompt: 'a dragon', width: 512, height: 512, seed: 42 };
+  const wired = (graph) => {
+    for (const [id, node] of Object.entries(graph)) {
+      for (const value of Object.values(node.inputs)) {
+        if (Array.isArray(value)) assert.ok(graph[value[0]], `node ${id} links to missing node ${value[0]}`);
+      }
+    }
+  };
+  const text = textGraph(dims);
+  wired(text);
+  assert.equal(text[OUTPUT_NODE].class_type, 'PreviewImage');
+  assert.equal(text[2].inputs.type, 'flux2');
+  assert.equal(text[7].inputs.sampler_name, 'euler');
+  assert.equal(text[8].inputs.steps, 4);
+  assert.equal(text[9].inputs.cfg, 1);
+  assert.ok(Object.values(text).every((node) => node.class_type !== 'LoadImage'), 'text mode takes no input image');
+
+  const sketch = sketchGraph({ ...dims, imageName: 'sketch-1.jpg' });
+  wired(sketch);
+  assert.equal(sketch[20].inputs.image, 'sketch-1.jpg');
+  assert.equal(sketch[9].inputs.positive[0], '23');
+  assert.equal(sketch[9].inputs.negative[0], '24');
+  assert.equal(sketch[8].inputs.steps, 4);
+
+  const used = [text[1].inputs.unet_name, text[2].inputs.clip_name, text[3].inputs.vae_name].sort();
+  assert.deepEqual(MODELS.map((m) => m.name).sort(), used);
+  assert.ok(MODELS.every((m) => Number.isInteger(m.bytes) && m.url.startsWith('https://huggingface.co/')));
+  assert.ok(COMFY_REPO.startsWith('https://github.com/'));
+});
+
+test('Route tests leave the GPU environment variables as they found them', () => {
+  for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS']) assert.equal(process.env[key], undefined, `${key} leaked into later tests`);
 });

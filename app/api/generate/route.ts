@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { demoImage, demoSketch } from '@/lib/demo';
+import { workerImage } from '@/lib/gpu';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -71,6 +71,35 @@ async function pollinationsImage(prompt: string): Promise<string | null> {
   }
 }
 
+// Workers AI. Sketches use img2img (input_image_0); text uses flux-1-schnell.
+// Throws on any failure so the caller can move to the next provider.
+async function workersAiImage(prompt: string, sketch: string, account: string, token: string): Promise<string> {
+  let body: string | FormData = JSON.stringify({ prompt, steps: 4 });
+  if (sketch) {
+    body = new FormData();
+    body.append('prompt', prompt);
+    body.append('steps', '4');
+    body.append('width', '512');
+    body.append('height', '512');
+    // B8 verified live 2026-11-16: flux-2-klein-4b honours input_image_0
+    // (sketch composition and embedded text preserved in the output).
+    body.append('input_image_0', new Blob([Buffer.from(sketch.split(',')[1], 'base64')], { type: 'image/jpeg' }), 'sketch.jpg');
+  }
+  const model = sketch ? '@cf/black-forest-labs/flux-2-klein-4b' : MODEL;
+  const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${model}`, {
+    method: 'POST',
+    headers: sketch ? { Authorization: `Bearer ${token}` } : { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body,
+    signal: AbortSignal.timeout(45000),
+  });
+  const json = await res.json();
+  const b64: string | undefined = json?.result?.image;
+  if (!res.ok || !b64) {
+    throw new Error(json?.errors?.[0]?.message || `Workers AI returned ${res.status}`);
+  }
+  return `data:image/jpeg;base64,${b64}`;
+}
+
 export async function POST(req: Request) {
   const retryAfter = checkRateLimit(getClientIp(req));
   if (retryAfter !== null) {
@@ -102,45 +131,29 @@ export async function POST(req: Request) {
   }
   if (!prompt) return NextResponse.json({ error: 'A prompt is required.' }, { status: 400 });
 
+  // 1. A friend's GPU through the relay (silently skipped when unconfigured).
+  const gpu = await workerImage(prompt, sketch || undefined);
+  if (gpu) return NextResponse.json({ image: gpu, demo: false, provider: 'gpu' });
+
+  // 2. Workers AI.
   const account = process.env.CLOUDFLARE_ACCOUNT_ID;
   const token = process.env.CLOUDFLARE_API_TOKEN;
-  if (!account || !token) {
-    return NextResponse.json({ image: sketch ? demoSketch(sketch) : demoImage(prompt), demo: true, demoReason: 'no-keys' });
+  if (account && token) {
+    try {
+      const image = await workersAiImage(prompt, sketch, account, token);
+      return NextResponse.json({ image, demo: false, provider: 'workers-ai' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn('[generate] Workers AI error:', message);
+    }
   }
 
-  try {
-    let body: string | FormData = JSON.stringify({ prompt, steps: 4 });
-    if (sketch) {
-      body = new FormData();
-      body.append('prompt', prompt);
-      body.append('steps', '4');
-      body.append('width', '512');
-      body.append('height', '512');
-      // B8 verified live 2026-11-16: flux-2-klein-4b honours input_image_0
-      // (sketch composition and embedded text preserved in the output).
-      body.append('input_image_0', new Blob([Buffer.from(sketch.split(',')[1], 'base64')], { type: 'image/jpeg' }), 'sketch.jpg');
-    }
-    const model = sketch ? '@cf/black-forest-labs/flux-2-klein-4b' : MODEL;
-    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${model}`, {
-      method: 'POST',
-      headers: sketch ? { Authorization: `Bearer ${token}` } : { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body,
-      signal: AbortSignal.timeout(45000),
-    });
-    const json = await res.json();
-    const b64: string | undefined = json?.result?.image;
-    if (!res.ok || !b64) {
-      throw new Error(json?.errors?.[0]?.message || `Workers AI returned ${res.status}`);
-    }
-    return NextResponse.json({ image: `data:image/jpeg;base64,${b64}`, demo: false });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.warn('[generate] Workers AI error:', message);
-    // Text prompts only: one second chance at a real image before demo art.
-    if (!sketch) {
-      const fallback = await pollinationsImage(prompt);
-      if (fallback) return NextResponse.json({ image: fallback, demo: false });
-    }
-    return NextResponse.json({ image: sketch ? demoSketch(sketch) : demoImage(prompt), demo: true, demoReason: 'provider-error' });
+  // 3. Pollinations, text prompts only (see pollinationsImage).
+  if (!sketch) {
+    const image = await pollinationsImage(prompt);
+    if (image) return NextResponse.json({ image, demo: false, provider: 'pollinations' });
   }
+
+  // 4. Nothing answered. Never demo art: the client shows a Retry instead.
+  return NextResponse.json({ error: 'ai-unavailable' }, { status: 503 });
 }
