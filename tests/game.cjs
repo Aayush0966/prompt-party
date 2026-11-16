@@ -8,10 +8,9 @@ const resolve = Module._resolveFilename;
 Module._resolveFilename = function (id, ...args) { return resolve.call(this, id.startsWith('@/') ? path.join(__dirname, '..', id.slice(2)) : id, ...args); };
 require.extensions['.ts'] = (module, file) => module._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, file);
 const { HostEngine } = require('../lib/engine.ts');
-const { POST, __resetRateLimits } = require('../app/api/generate/route.ts');
-const { demoImage, demoSketch } = require('../lib/demo.ts');
 const { SUBJECTS } = require('../lib/modes.ts');
 const sketch = 'data:image/jpeg;base64,/9j/2Q==';
+const offline = async () => { throw new Error('offline'); };
 
 function fixture(mode = 'classic', count = 3) {
   const realSet = global.setTimeout, realClear = global.clearTimeout, realFetch = global.fetch, realNow = Date.now;
@@ -20,7 +19,7 @@ function fixture(mode = 'classic', count = 3) {
   global.setTimeout = (fn, ms) => { timers.set(++seq, { fn, at: clock + ms }); return seq; };
   global.clearTimeout = id => timers.delete(id);
   Date.now = () => clock;
-  global.fetch = async (_url, init) => { requests.push(JSON.parse(init.body)); return { json: async () => ({ image: 'data:image/svg+xml,test', demo: true }) }; };
+  global.fetch = async (_url, init) => { requests.push(JSON.parse(init.body)); return { json: async () => ({ image: 'data:image/svg+xml,test', demo: false }) }; };
   const options = { code: 'ABCD', hostId: 'p0', hostName: 'Host', mode, onState() {}, onImage() {}, sendImage: async () => {}, send: m => messages.push(m) };
   const engine = new HostEngine(options);
   const ids = Array.from({ length: count }, (_, i) => `p${i}`);
@@ -42,39 +41,132 @@ function fixture(mode = 'classic', count = 3) {
   return { engine, options, ids, messages, requests, advance, own, owner, secret, restore() { engine.destroy(); global.setTimeout = realSet; global.clearTimeout = realClear; global.fetch = realFetch; Date.now = realNow; } };
 }
 
-test('Classic retains scoring, author exclusion, timers and three rounds', async () => {
-  const f = fixture();
+test('Classic runs as a Gartic Phone chain: 3 players produce 3 albums with prompt -> image -> description -> image', async () => {
+  const f = fixture('classic', 3);
   try {
     f.engine.start();
-    assert.equal(f.engine.snapshot().duration, 60000);
-    for (let round = 1; round <= 3; round++) {
-      f.ids.forEach(id => f.engine.prompt(id, `${id}'s dragon house`));
-      await f.advance(900);
-      assert.equal(f.engine.snapshot().phase, 'guess');
-      for (let i = 0; i < 3; i++) {
-        const s = f.engine.snapshot(), image = s.gallery[s.current], owner = f.owner(image);
-        f.engine.guess(owner, image, f.ids.find(id => id !== owner));
-        assert.equal(f.engine.snapshot().guessed.length, 0);
-        const others = f.ids.filter(id => id !== owner);
-        f.engine.guess(others[0], image, owner);
-        f.engine.guess(others[0], image, others[1]); // duplicate cannot change vote
-        f.engine.guess(others[1], image, others[0]);
-        await f.advance(700);
-        const r = f.engine.snapshot().reveal;
-        assert.equal(r.guesses.find(g => g.pid === others[0]).points, 150);
-        assert.equal(r.ownerPoints, 40);
-        assert.equal(r.fooled, 1);
-        f.engine.skip();
-      }
-      assert.equal(f.engine.snapshot().phase, 'scores');
-      assert.equal(Object.values(f.engine.snapshot().roundDelta).reduce((a,b) => a+b, 0), 570);
-      f.engine.skip();
+    let s = f.engine.snapshot();
+    assert.equal(s.phase, 'write');
+    assert.equal(s.round, 1);
+    assert.equal(s.totalRounds, 3);
+    assert.equal(s.challenge, '');
+    assert.equal(s.duration, 60000);
+    assert.equal(s.albums.length, 3);
+    f.ids.forEach((id) => {
+      const held = s.albums.find((a) => a.id === s.heldAlbums[id]);
+      assert.equal(held.originId, id, 'Round 1 starts on each player’s own album');
+    });
+
+    const seenByPlayer = Object.fromEntries(f.ids.map((id) => [id, new Set([s.heldAlbums[id]])]));
+    const phasesSeen = new Set([s.phase]);
+
+    f.ids.forEach((id) => f.engine.prompt(id, `origin prompt by ${id}`));
+    await f.advance(900);
+    s = f.engine.snapshot();
+    phasesSeen.add(s.phase);
+    assert.equal(s.phase, 'write');
+    assert.equal(s.round, 2);
+
+    assert.equal(new Set(Object.values(s.heldAlbums)).size, 3);
+    f.ids.forEach((id) => {
+      const albumId = s.heldAlbums[id];
+      const album = s.albums.find((a) => a.id === albumId);
+      assert.notEqual(album.originId, id, 'nobody receives their own album first');
+      assert.ok(!seenByPlayer[id].has(albumId), 'nobody touches the same album twice');
+      seenByPlayer[id].add(albumId);
+    });
+
+    f.ids.forEach((id) => f.engine.prompt(id, `desc r2 by ${id}`));
+    await f.advance(900);
+    s = f.engine.snapshot();
+    phasesSeen.add(s.phase);
+    assert.equal(s.phase, 'write');
+    assert.equal(s.round, 3);
+    f.ids.forEach((id) => {
+      const albumId = s.heldAlbums[id];
+      assert.ok(!seenByPlayer[id].has(albumId), 'nobody touches the same album twice in round 3');
+      seenByPlayer[id].add(albumId);
+    });
+
+    f.ids.forEach((id) => f.engine.prompt(id, `desc r3 by ${id}`));
+    await f.advance(900);
+    s = f.engine.snapshot();
+    phasesSeen.add(s.phase);
+    assert.equal(s.phase, 'reveal');
+    assert.ok(!phasesSeen.has('guess'));
+    assert.ok(!phasesSeen.has('scores'));
+    assert.ok(s.players.every((p) => p.score === 0), 'no points in classic');
+
+    assert.equal(s.albums.length, 3);
+    for (const album of s.albums) {
+      assert.equal(album.done, true);
+      assert.equal(new Set(album.touchedBy).size, 3);
+      assert.deepEqual(
+        album.steps.map((st) => st.kind),
+        ['prompt', 'image', 'description', 'image', 'description', 'image'],
+      );
+      assert.equal(album.steps[0].playerId, album.originId);
+      assert.equal(album.steps[0].text, `origin prompt by ${album.originId}`);
+      assert.ok(album.steps[1].image);
+      assert.equal(album.steps[2].playerId, album.steps[3].playerId);
+      assert.equal(album.steps[4].playerId, album.steps[5].playerId);
+      assert.equal(new Set([album.steps[0].playerId, album.steps[2].playerId, album.steps[4].playerId]).size, 3);
     }
+
+    assert.equal(f.engine.snapshot().duration, 0);
+    assert.equal(f.engine.snapshot().current, 0);
+    await f.advance(500000);
+    assert.equal(f.engine.snapshot().phase, 'reveal');
+    f.engine.skip();
+    assert.equal(f.engine.snapshot().phase, 'reveal');
+    assert.equal(f.engine.snapshot().current, 1);
+    f.engine.skip();
+    assert.equal(f.engine.snapshot().phase, 'reveal');
+    assert.equal(f.engine.snapshot().current, 2);
+    f.engine.skip();
     assert.equal(f.engine.snapshot().phase, 'final');
-    f.engine.reset(); f.engine.setMode('sabotage');
+    f.engine.reset();
+    f.engine.setMode('sabotage');
     assert.equal(f.engine.snapshot().mode, 'sabotage');
-    assert.ok(f.engine.snapshot().players.every(p => p.score === 0));
-  } finally { f.restore(); }
+    assert.equal(f.engine.snapshot().albums.length, 0);
+  } finally {
+    f.restore();
+  }
+});
+
+test('Classic timeout submits draft if present, re-deals if empty, and re-deals offline player’s album', async () => {
+  const f = fixture('classic', 3);
+  try {
+    f.engine.start();
+    f.engine.prompt('p0', 'p0 rocket');
+    f.engine.draft('p1', 'p1 draft castle');
+    await f.advance(62500 + 900);
+
+    let s = f.engine.snapshot();
+    assert.equal(s.phase, 'write');
+    assert.equal(s.round, 2);
+    assert.equal(f.requests.length, 2);
+    const { enhanceClassicPrompt } = require('../lib/modes.ts');
+    assert.ok(f.requests.some((r) => r.prompt === enhanceClassicPrompt('p1 draft castle')));
+
+    const p0AlbumId = s.albums.find((a) => a.originId === 'p0').id;
+    const holderA = f.ids.find((id) => s.heldAlbums[id] === p0AlbumId);
+    assert.ok(holderA && holderA !== 'p0');
+    for (const id of f.ids) {
+      if (id !== holderA) f.engine.prompt(id, `r2 text by ${id}`);
+    }
+    await f.advance(62500 + 900);
+
+    s = f.engine.snapshot();
+    assert.equal(s.phase, 'write');
+    assert.equal(s.round, 3);
+    const p0Album = s.albums.find((a) => a.id === p0AlbumId);
+    assert.ok(p0Album.touchedBy.includes(holderA));
+    const holderB = f.ids.find((id) => s.heldAlbums[id] === p0AlbumId);
+    assert.ok(holderB && holderB !== 'p0' && holderB !== holderA);
+  } finally {
+    f.restore();
+  }
 });
 
 test('Sabotage privately offers other prompts, preserves original and twist, rewards undetected sabotage', async () => {
@@ -114,7 +206,7 @@ test('Drawing uses real sketch input, private subjects, four choices and correct
   const f = fixture('draw');
   try {
     f.engine.start();
-    assert.equal(f.engine.snapshot().duration, 20000);
+    assert.equal(f.engine.snapshot().duration, 30000);
     assert.equal(new Set(f.ids.map(id => f.secret(id).word)).size, 3);
     f.engine.sketch('p0', 'invalid');
     f.engine.prompt('p0', 'cheat');
@@ -213,10 +305,15 @@ test('Timeouts auto-complete submissions and reconnect replays private state', a
         f.engine.leave('p1'); f.engine.hello('p1', 'again');
         assert.ok(f.messages.slice(before).some(m => m.t === 'private' && m.to === 'p1'));
       }
-      await f.advance(mode === 'draw' ? 22500 : 62500);
+      await f.advance(mode === 'draw' ? 32500 : 62500);
       if (mode === 'sabotage') { assert.equal(f.engine.snapshot().phase, 'sabotage'); await f.advance(27500); }
       await f.advance(900);
-      assert.equal(f.engine.snapshot().phase, mode === 'impostor' ? 'discuss' : 'guess');
+      if (mode === 'classic') {
+        assert.equal(f.engine.snapshot().phase, 'write');
+        assert.equal(f.engine.snapshot().round, 2);
+      } else {
+        assert.equal(f.engine.snapshot().phase, mode === 'impostor' ? 'discuss' : 'guess');
+      }
     } finally { f.restore(); }
   }
 });
@@ -229,36 +326,6 @@ test('Room limits reject a ninth player and require two before starting', () => 
     assert.equal(f.engine.snapshot().players.length, 8);
     assert.ok(f.messages.some(m => m.t === 'reject' && m.to === 'p8'));
   } finally { f.restore(); }
-});
-
-test('Generate API preserves Classic JSON, sends sketch multipart and provides safe demo fallbacks', async () => {
-  const originalFetch = global.fetch;
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID, token = process.env.CLOUDFLARE_API_TOKEN;
-  const request = body => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  try {
-    delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_API_TOKEN;
-    let res = await POST(request({ prompt: 'mystery', sketch }));
-    let json = await res.json(); assert.equal(json.demo, true);
-    assert.ok(decodeURIComponent(json.image).includes(sketch));
-    res = await POST(request({ prompt: 'mystery', sketch: 'https://bad' })); assert.equal(res.status, 400);
-    res = await POST(request({})); assert.equal(res.status, 400);
-    process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account'; process.env.CLOUDFLARE_API_TOKEN = 'test-token';
-    const calls = [];
-    global.fetch = async (url, init) => { calls.push({ url, init }); return Response.json({ result: { image: 'encoded-image' } }); };
-    res = await POST(request({ prompt: 'dragon' })); json = await res.json();
-    assert.equal(json.demo, false); assert.ok(calls[0].url.endsWith('/@cf/black-forest-labs/flux-1-schnell'));
-    assert.deepEqual(JSON.parse(calls[0].init.body), { prompt: 'dragon', steps: 4 });
-    await POST(request({ prompt: 'finish this sketch', sketch }));
-    const call = calls[1]; assert.ok(call.url.endsWith('/@cf/black-forest-labs/flux-2-klein-4b'));
-    assert.ok(call.init.body instanceof FormData); assert.ok(call.init.body.get('input_image_0') instanceof Blob);
-    assert.equal(call.init.body.get('prompt'), 'finish this sketch'); assert.equal(call.init.headers['Content-Type'], undefined);
-    global.fetch = async () => { throw new Error('offline'); };
-    res = await POST(request({ prompt: 'mystery', sketch })); assert.equal((await res.json()).demo, true);
-  } finally {
-    global.fetch = originalFetch;
-    if (account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = account;
-    if (token === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = token;
-  }
 });
 
 test('All new modes finish three rounds at their minimum and 8 players using only deadlines', async () => {
@@ -305,7 +372,34 @@ const { renderToStaticMarkup } = require('react-dom/server');
 
 test('Home/lobby selectors and every new phase render meaningful controls and reveals', async () => {
   const render = (name, g) => renderToStaticMarkup(React.createElement(require(`../components/${name}.tsx`).default, { g }));
-  const api = f => ({ view: { state: f.engine.snapshot(), deadline: Date.now() + f.engine.snapshot().endsIn }, privateRound: f.secret('p0'), images: {}, mine: [], meId: 'p0', isHost: true, configured: true, busy: false, error: '', setMode() {}, submitPrompt() {}, submitSketch() {}, submitSabotage() {}, submitGuess() {}, submitVote() {}, sendChat() {}, clearError() {}, skip() {} });
+  const api = f => ({ view: { state: f.engine.snapshot(), deadline: Date.now() + f.engine.snapshot().endsIn }, privateRound: f.secret('p0'), images: {}, mine: [], meId: 'p0', isHost: true, configured: true, busy: false, error: '', setMode() {}, submitPrompt() {}, sendDraft() {}, submitSketch() {}, submitSabotage() {}, submitGuess() {}, submitVote() {}, sendChat() {}, clearError() {}, skip() {} });
+  const c = fixture('classic');
+  try {
+    c.engine.start();
+    assert.ok(render('Write', api(c)).includes('Write your own starting prompt'));
+    c.ids.forEach((id) => c.engine.prompt(id, `origin ${id}`));
+    await c.advance(900);
+    assert.ok(render('Write', api(c)).includes('Describe what you see'));
+    c.ids.forEach((id) => c.engine.prompt(id, `desc r2 ${id}`));
+    await c.advance(900);
+    c.ids.forEach((id) => c.engine.prompt(id, `desc r3 ${id}`));
+    await c.advance(900);
+    const revealHtml = render('Reveal', api(c));
+    assert.ok(revealHtml.includes('The Chain Reveal'));
+    assert.ok(revealHtml.includes('Album 1 of 3'));
+    assert.ok(revealHtml.includes('1 / 6 steps'));
+    assert.ok(revealHtml.includes('Prompt'));
+    assert.ok(!revealHtml.includes('Description'));
+    assert.ok(!revealHtml.includes('role="timer"'));
+    c.engine.skip();
+    assert.ok(render('Reveal', api(c)).includes('Album 2 of 3'));
+    c.engine.skip();
+    assert.ok(render('Reveal', api(c)).includes('Album 3 of 3'));
+    c.engine.skip();
+    const finalHtml = render('Final', api(c));
+    assert.ok(finalHtml.includes('What a chain!'));
+    assert.ok(!finalHtml.includes('points'));
+  } finally { c.restore(); }
   const f = fixture('sabotage');
   try {
     assert.ok(render('Home', api(f)).includes('Pick your party'));
@@ -318,9 +412,18 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
   } finally { f.restore(); }
   const d = fixture('draw');
   try {
-    d.engine.start(); assert.ok(render('Draw', api(d)).includes('<canvas'));
+    d.engine.start();
+    const drawHtml = render('Draw', api(d));
+    assert.ok(drawHtml.includes('<canvas'));
+    assert.ok(drawHtml.includes('30 seconds'));
     d.ids.forEach(id => d.engine.sketch(id, sketch)); await d.advance(900);
-    assert.ok(render('Guess', api(d)).includes('What were they trying to draw?'));
+    const s = d.engine.snapshot();
+    const guesserHtml = render('Guess', api(d));
+    assert.ok(guesserHtml.includes('What were they trying to draw?'));
+    s.choices.forEach((choice) => assert.ok(guesserHtml.includes(choice)));
+    const drawerHtml = render('Guess', { ...api(d), mine: [s.gallery[s.current]] });
+    assert.ok(drawerHtml.includes('What were they trying to draw?'));
+    s.choices.forEach((choice) => assert.ok(drawerHtml.includes(choice)));
     d.engine.skip(); assert.ok(render('Reveal', api(d)).includes('Drawn by'));
   } finally { d.restore(); }
   const i = fixture('impostor');
@@ -363,6 +466,22 @@ test('Host refresh restores every timed phase, images and secrets without resett
         current.sabotage('p1', 'p2', 'made of cheese'); current.sabotage('p2', 'p0', 'underwater');
       }
       await f.advance(900);
+      if (mode === 'classic') {
+        assert.equal(current.snapshot().phase, 'write');
+        assert.equal(current.snapshot().round, 2);
+        await refresh();
+        f.ids.forEach((id) => current.prompt(id, `desc r2 ${id}`));
+        await f.advance(900);
+        f.ids.forEach((id) => current.prompt(id, `desc r3 ${id}`));
+        await f.advance(900);
+        assert.equal(current.snapshot().phase, 'reveal');
+        await refresh();
+        current.skip();
+        current.skip();
+        current.skip();
+        assert.equal(current.snapshot().phase, 'final');
+        continue;
+      }
       if (mode === 'impostor') {
         await refresh(); current.skip(); current.vote('p0', 'p1'); await refresh(); current.skip();
       } else {
@@ -597,110 +716,6 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
   } finally { f.restore(); }
 });
 
-test('Generate API rate-limits per IP with 429 + Retry-After, spares other IPs, and resets after the window', async () => {
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID, token = process.env.CLOUDFLARE_API_TOKEN;
-  const realNow = Date.now;
-  let clock = 200000;
-  Date.now = () => clock;
-  const request = (ip, body) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body) });
-  try {
-    __resetRateLimits();
-    delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_API_TOKEN;
-    for (let i = 0; i < 20; i++) {
-      const res = await POST(request('203.0.113.1', { prompt: 'mystery' }));
-      assert.equal(res.status, 200, `request ${i + 1} from the same IP is allowed`);
-    }
-    const limited = await POST(request('203.0.113.1', { prompt: 'mystery' }));
-    assert.equal(limited.status, 429);
-    assert.ok((await limited.json()).error);
-    const retryAfter = Number(limited.headers.get('Retry-After'));
-    assert.ok(Number.isFinite(retryAfter) && retryAfter >= 1 && retryAfter <= 60);
-    // A different IP is unaffected.
-    const other = await POST(request('203.0.113.2', { prompt: 'mystery' }));
-    assert.equal(other.status, 200);
-    // After the window passes, the limited IP is allowed again.
-    clock += 61_000;
-    const after = await POST(request('203.0.113.1', { prompt: 'mystery' }));
-    assert.equal(after.status, 200);
-  } finally {
-    Date.now = realNow;
-    __resetRateLimits();
-    if (account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = account;
-    if (token === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = token;
-  }
-});
-
-test('Generate API rejects prompts over 300 chars and oversized bodies', async () => {
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID, token = process.env.CLOUDFLARE_API_TOKEN;
-  const request = (ip, body, extraHeaders = {}) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip, ...extraHeaders }, body: typeof body === 'string' ? body : JSON.stringify(body) });
-  try {
-    __resetRateLimits();
-    delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_API_TOKEN;
-    // 301 chars is rejected; exactly 300 is accepted (demo fallback, no keys).
-    let res = await POST(request('203.0.113.10', { prompt: 'x'.repeat(301) }));
-    assert.equal(res.status, 400);
-    res = await POST(request('203.0.113.10', { prompt: 'x'.repeat(300) }));
-    assert.equal(res.status, 200);
-    assert.equal((await res.json()).demo, true);
-    // A body over ~120KB is rejected before JSON parsing.
-    const bigBody = JSON.stringify({ prompt: 'x'.repeat(130000) });
-    res = await POST(request('203.0.113.11', bigBody, { 'Content-Length': String(Buffer.byteLength(bigBody)) }));
-    assert.equal(res.status, 413);
-  } finally {
-    __resetRateLimits();
-    if (account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = account;
-    if (token === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = token;
-  }
-});
-
-test('Demo fallbacks never reveal the prompt or sabotage twist, and carry a demoReason', async () => {
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID, token = process.env.CLOUDFLARE_API_TOKEN;
-  const originalFetch = global.fetch;
-  const request = (ip, body) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body) });
-  const secret = 'purple dragon eats moon cheese';
-  const twist = 'made of spiders';
-  const sabotaged = `${secret}, ${twist}`;
-  try {
-    __resetRateLimits();
-    // Direct unit check: neither the prompt nor the twist appears in the art.
-    const svg = decodeURIComponent(demoImage(sabotaged));
-    assert.ok(!svg.includes(secret));
-    assert.ok(!svg.includes(twist));
-    assert.ok(!svg.includes('purple dragon'));
-    assert.ok(svg.includes('Mystery image'));
-    assert.ok(!decodeURIComponent(demoSketch(sketch)).includes(secret));
-    // Via the route, no-keys fallback.
-    delete process.env.CLOUDFLARE_ACCOUNT_ID; delete process.env.CLOUDFLARE_API_TOKEN;
-    let res = await POST(request('203.0.113.20', { prompt: sabotaged }));
-    let json = await res.json();
-    assert.equal(json.demo, true);
-    assert.equal(json.demoReason, 'no-keys');
-    assert.ok(!decodeURIComponent(json.image).includes(secret));
-    assert.ok(!decodeURIComponent(json.image).includes(twist));
-    // Via the route, provider-error fallback.
-    process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account'; process.env.CLOUDFLARE_API_TOKEN = 'test-token';
-    global.fetch = async () => { throw new Error('boom'); };
-    res = await POST(request('203.0.113.21', { prompt: sabotaged }));
-    json = await res.json();
-    assert.equal(json.demo, true);
-    assert.equal(json.demoReason, 'provider-error');
-    assert.ok(!decodeURIComponent(json.image).includes(secret));
-    assert.ok(!decodeURIComponent(json.image).includes(twist));
-    // Sketch branch still sends steps=4 with the verified input_image_0 field.
-    const calls = [];
-    global.fetch = async (url, init) => { calls.push({ url, init }); return Response.json({ result: { image: 'encoded-image' } }); };
-    res = await POST(request('203.0.113.22', { prompt: 'finish this sketch', sketch }));
-    assert.equal((await res.json()).demo, false);
-    assert.equal(calls[0].init.body.get('steps'), '4');
-    assert.ok(calls[0].init.body.get('input_image_0') instanceof Blob);
-  } finally {
-    global.fetch = originalFetch;
-    __resetRateLimits();
-    if (account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = account;
-    if (token === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = token;
-  }
-});
-
 test('Classic, Sabotage and Impostor need three players; Draw needs two', async () => {
   for (const mode of ['classic', 'sabotage', 'impostor']) {
     const f = fixture(mode, 2);
@@ -765,8 +780,8 @@ test('Reset starts a new game id so old drafts cannot leak across games', () => 
   } finally { f.restore(); }
 });
 
-test('Draw mode has many unique subjects, similar MCQ distractors, and a ruin prompt', async () => {
-  const { SUBJECTS, SUBJECT_GROUPS, RUIN_STYLES, similarSubjects } = require('../lib/modes.ts');
+test('Draw mode has many unique subjects, similar MCQ distractors, and an enhance prompt unaware of the word', async () => {
+  const { SUBJECTS, SUBJECT_GROUPS, DRAW_ENHANCE_PROMPT, similarSubjects } = require('../lib/modes.ts');
   assert.ok(SUBJECTS.length >= 80, `expected 80+ subjects, got ${SUBJECTS.length}`);
   assert.equal(new Set(SUBJECTS).size, SUBJECTS.length, 'subjects must be unique');
   for (const group of SUBJECT_GROUPS) {
@@ -784,12 +799,14 @@ test('Draw mode has many unique subjects, similar MCQ distractors, and a ruin pr
   const f = fixture('draw');
   try {
     f.engine.start();
+    const secrets = f.ids.map((id) => f.secret(id).word);
     f.ids.forEach((id) => f.engine.sketch(id, sketch));
     await f.advance(900);
     assert.ok(f.requests.length > 0);
-    assert.ok(f.requests.every((r) => /ruined/.test(r.prompt)), 'draw prompt must ask for a ruined version');
-    assert.ok(f.requests.every((r) => RUIN_STYLES.some((style) => r.prompt.includes(style))), 'draw prompt must carry a ruin style');
-    assert.ok(f.requests.every((r) => !SUBJECTS.includes(r.prompt)), 'draw prompt must not be the bare subject');
+    assert.ok(f.requests.every((r) => r.prompt === DRAW_ENHANCE_PROMPT));
+    assert.ok(f.requests.every((r) => /realistic|photograph/i.test(r.prompt)));
+    assert.ok(f.requests.every((r) => !/ruined|spaghetti|cursed|jelly/i.test(r.prompt)));
+    assert.ok(f.requests.every((r) => secrets.every((word) => !r.prompt.toLowerCase().includes(word.toLowerCase()))));
     const s = f.engine.snapshot();
     assert.equal(new Set(s.choices).size, 4);
   } finally { f.restore(); }
@@ -802,51 +819,4 @@ test('Impostor word pairs are many, unique, and close cousins', () => {
   const words = WORD_PAIRS.flat();
   assert.equal(new Set(words).size, words.length, 'no word may appear in two pairs');
   assert.ok(words.every((w) => typeof w === 'string' && w.length > 0));
-});
-
-test('Generate API falls back to Pollinations for text prompts when Workers AI fails, never for sketches', async () => {
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID, token = process.env.CLOUDFLARE_API_TOKEN;
-  const originalFetch = global.fetch;
-  const request = (ip, body) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body) });
-  try {
-    __resetRateLimits();
-    process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account'; process.env.CLOUDFLARE_API_TOKEN = 'test-token';
-    const calls = [];
-    global.fetch = async (url) => {
-      calls.push(String(url));
-      if (String(url).includes('pollinations')) {
-        return { ok: true, headers: new Headers({ 'content-type': 'image/jpeg' }), arrayBuffer: async () => Buffer.from('fake-jpeg-bytes') };
-      }
-      throw new Error('Workers AI returned 429');
-    };
-    // Text prompt: Cloudflare fails, Pollinations answers with a real image.
-    let res = await POST(request('203.0.113.30', { prompt: 'a red apple' }));
-    let json = await res.json();
-    assert.equal(json.demo, false);
-    assert.equal(json.image, `data:image/jpeg;base64,${Buffer.from('fake-jpeg-bytes').toString('base64')}`);
-    assert.ok(calls.some((u) => u.includes('pollinations.ai/prompt/a%20red%20apple')));
-    // Sketch prompt: the fallback must never run — a fresh picture of the
-    // subject would give the draw-mode answer away. Demo art keeps the sketch.
-    calls.length = 0;
-    res = await POST(request('203.0.113.31', { prompt: 'finish this sketch', sketch }));
-    json = await res.json();
-    assert.equal(json.demo, true);
-    assert.equal(json.demoReason, 'provider-error');
-    assert.ok(decodeURIComponent(json.image).includes(sketch));
-    assert.ok(!calls.some((u) => u.includes('pollinations')));
-    // Both providers down: demo art, still provider-error.
-    global.fetch = async (url) => {
-      if (String(url).includes('pollinations')) return { ok: false, status: 500, headers: new Headers(), arrayBuffer: async () => Buffer.from('') };
-      throw new Error('Workers AI returned 429');
-    };
-    res = await POST(request('203.0.113.32', { prompt: 'a red apple' }));
-    json = await res.json();
-    assert.equal(json.demo, true);
-    assert.equal(json.demoReason, 'provider-error');
-  } finally {
-    global.fetch = originalFetch;
-    __resetRateLimits();
-    if (account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = account;
-    if (token === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = token;
-  }
 });

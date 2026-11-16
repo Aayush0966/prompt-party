@@ -74,7 +74,6 @@ export default function Game() {
       <div className="relative z-10 flex min-h-[100dvh] flex-col pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
         {s && !g.restoring && !g.closed && <RoomNav g={g} />}
         <div key={screenKey} className="flex flex-1 animate-rise flex-col">
-          {s?.demo && s.phase !== 'lobby' && s.phase !== 'generating' && <p className="mx-auto mt-2 rounded-full border-2 border-ink bg-white px-3 py-1 text-xs font-bold" role="status">Demo art · AI unavailable</p>}
           {g.reconnecting && <p className="chunk mx-auto mt-3 max-w-lg px-4 py-3 text-center text-sm font-bold" role="status">The host is reconnecting. Hang tight — your room and scores are saved.</p>}
           {screen}
         </div>

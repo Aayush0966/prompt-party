@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import { demoImage, demoSketch } from '@/lib/demo';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -50,27 +49,10 @@ export function __resetRateLimits(): void {
   rateLimitHits.clear();
 }
 
-// Second-chance image provider when Workers AI fails — most often the daily
-// free allocation of 10,000 neurons running out (HTTP 429, error 4006).
-// Pollinations is free with no key and returns a real FLUX image in ~1s.
-// Text-to-image only: a sketch must never go here, because generating a fresh
-// picture of the subject would give the answer away in draw mode. Returns a
-// data URI, or null when the fallback also fails.
-async function pollinationsImage(prompt: string): Promise<string | null> {
-  try {
-    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=512&height=512&model=flux&nologo=true&seed=${Math.floor(Math.random() * 1e9)}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
-    if (!res.ok) return null;
-    const type = (res.headers.get('content-type') || '').split(';')[0];
-    if (!type.startsWith('image/')) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (!buf.length) return null;
-    return `data:${type};base64,${buf.toString('base64')}`;
-  } catch {
-    return null;
-  }
-}
-
+// No fallbacks: Workers AI is the only image provider. When it fails, the
+// route answers with an error and the client shows an honest message instead
+// of a fake picture. The daily free allocation of 10,000 neurons running out
+// surfaces as HTTP 429, error 4006.
 export async function POST(req: Request) {
   const retryAfter = checkRateLimit(getClientIp(req));
   if (retryAfter !== null) {
@@ -105,7 +87,7 @@ export async function POST(req: Request) {
   const account = process.env.CLOUDFLARE_ACCOUNT_ID;
   const token = process.env.CLOUDFLARE_API_TOKEN;
   if (!account || !token) {
-    return NextResponse.json({ image: sketch ? demoSketch(sketch) : demoImage(prompt), demo: true, demoReason: 'no-keys' });
+    return NextResponse.json({ error: 'ai-unavailable' }, { status: 503 });
   }
 
   try {
@@ -130,17 +112,18 @@ export async function POST(req: Request) {
     const json = await res.json();
     const b64: string | undefined = json?.result?.image;
     if (!res.ok || !b64) {
+      // Daily free allocation used up: answer 429 so the client can say the
+      // limit is reached for today instead of showing a fake picture.
+      const code = json?.errors?.[0]?.code;
+      if (res.status === 429 || code === 4006 || String(code) === '4006') {
+        return NextResponse.json({ error: 'limit-reached' }, { status: 429 });
+      }
       throw new Error(json?.errors?.[0]?.message || `Workers AI returned ${res.status}`);
     }
     return NextResponse.json({ image: `data:image/jpeg;base64,${b64}`, demo: false });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.warn('[generate] Workers AI error:', message);
-    // Text prompts only: one second chance at a real image before demo art.
-    if (!sketch) {
-      const fallback = await pollinationsImage(prompt);
-      if (fallback) return NextResponse.json({ image: fallback, demo: false });
-    }
-    return NextResponse.json({ image: sketch ? demoSketch(sketch) : demoImage(prompt), demo: true, demoReason: 'provider-error' });
+    return NextResponse.json({ error: 'ai-unavailable' }, { status: 503 });
   }
 }

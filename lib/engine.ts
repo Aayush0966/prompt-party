@@ -1,32 +1,31 @@
-import type { GameMode, GameState, Phase, Player, PrivateRound, RevealData, RevealGuess } from './types';
-import { RUIN_STYLES, SUBJECTS, TWISTS, WORD_PAIRS, similarSubjects } from './modes';
+import type { Album, GameMode, GameState, GenFailureKind, Phase, Player, PrivateRound, RevealData, RevealGuess } from './types';
+import { createAlbums, dealAlbums, heldAlbumImage, snapshotAlbums } from './albums';
+import { DRAW_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECTS, TWISTS, WORD_PAIRS, enhanceClassicPrompt, similarSubjects } from './modes';
 import { pickChallenges } from './challenges';
-import { demoImage, demoSketch } from './demo';
 import { shrinkImage } from './image';
 import { shuffle, sleep, uid } from './util';
 
+export { MIN_PLAYERS_BY_MODE };
+
 export const ROUNDS = 3;
 export const WRITE_MS = 60000;
+export const DRAW_MS = 30000;
 export const WRITE_GRACE_MS = 2500;
 export const GUESS_MS = 15000;
 export const REVEAL_MS = 8000;
 export const SCORES_MS = 9000;
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
-// Classic, Sabotage and Impostor are broken with 2 players: Classic/Sabotage
-// guessing has exactly one legal target, and an Impostor vote always ties 1-1.
-// Draw works with 2 (subject guessing is a real 1-in-4 choice).
-export const MIN_PLAYERS_BY_MODE: Record<GameMode, number> = { classic: 3, sabotage: 3, draw: 2, impostor: 3 };
-export const GEN_WATCHDOG_MS = 150000;
 
-// 'images' stays in the checkpoint: it is the only copy of the round's
-// pictures, so dropping it would make a host refresh lose the round.
-// The quota risk is handled by throttling checkpoint writes in emit()
-// (at most once a second) instead of on every state change.
-const SAVED_FIELDS = ['players', 'phase', 'mode', 'gameId', 'discussion', 'lastChat', 'secrets', 'sketches', 'sabotages', 'impostor', 'words', 'wordPairs', 'choices', 'impostorResult', 'round', 'challenges', 'endsAt', 'duration', 'rev', 'participants', 'prompts', 'submitted', 'gallery', 'images', 'creators', 'current', 'guesses', 'guessStart', 'reveal', 'roundStartScores', 'roundDelta', 'genDone', 'genTotal', 'demo'] as const;
+const SAVED_FIELDS = [
+  'players', 'phase', 'mode', 'gameId', 'discussion', 'lastChat', 'secrets',
+  'sketches', 'sabotages', 'impostor', 'words', 'wordPairs', 'choices',
+  'impostorResult', 'albums', 'heldAlbums', 'drafts', 'round', 'challenges',
+  'endsAt', 'duration', 'rev', 'participants', 'prompts', 'submitted',
+  'gallery', 'images', 'creators', 'current', 'guesses', 'guessStart',
+  'reveal', 'roundStartScores', 'roundDelta', 'genDone', 'genTotal',
+] as const;
 
-// Distinct fallbacks: every non-writer used to get the same potato prompt,
-// producing near-identical images that were unguessable by content.
 const FALLBACK_PROMPTS = [
   'a very confused potato, mostly just a potato',
   'a sleepy sandwich wearing a tiny hat',
@@ -38,6 +37,22 @@ const FALLBACK_PROMPTS = [
   'a heroic paperclip saving the day',
 ];
 
+// Image generation can only fail in two honest ways: the daily free
+// allocation is used up, or the provider is down. The kind travels on the
+// thrown error so the game can show the right message for each case.
+const GEN_ERROR_COPY: Record<GenFailureKind, string> = {
+  'limit-reached': 'AI image generation limit reached for today. You can play again tomorrow.',
+  'ai-unavailable': "AI image generation isn't available right now. Please try again later.",
+};
+
+function genFailureOf(err: unknown): { kind: GenFailureKind; message: string } {
+  if (err instanceof Error) {
+    const kind = (err as Error & { kind?: unknown }).kind;
+    if (kind === 'limit-reached' || kind === 'ai-unavailable') return { kind, message: err.message };
+  }
+  return { kind: 'ai-unavailable', message: GEN_ERROR_COPY['ai-unavailable'] };
+}
+
 interface Entry {
   id: string;
   owner: string;
@@ -46,8 +61,6 @@ interface Entry {
   twist?: string;
   sketch?: string;
   subject?: string;
-  // True when the entry was auto-generated for an idle player (no real
-  // sabotage submitted / no sketch drawn). Auto entries earn no owner points.
   auto?: boolean;
 }
 
@@ -57,18 +70,15 @@ export interface EngineOptions {
   hostId: string;
   hostName: string;
   onState: (s: GameState) => void;
-  // Returns true when the checkpoint actually landed in storage.
   onCheckpoint?: (checkpoint: string) => boolean | void;
   onImage: (id: string, data: string) => void;
-  sendImage: (id: string, data: string) => Promise<void>;
+  sendImage: (id: string, data: string, to?: string) => Promise<void>;
   send: (msg: any) => void;
 }
 
-// Slice to 12 so the " 2" dedup suffix in hello() still fits in 14 chars.
 const cleanName = (n: string) => String(n || '').replace(/\s+/g, ' ').trim().slice(0, 12);
 
-// Runs in the host's browser. It owns the game, so the secret parts (who drew
-// what, and the prompts) never leave this object until the reveal.
+// Runs in the host's browser so private assignments and prompts stay local until reveal.
 export class HostEngine {
   private o: EngineOptions;
   private players: Player[] = [];
@@ -85,6 +95,9 @@ export class HostEngine {
   private words: string[] = [];
   private choices: string[] = [];
   private impostorResult: GameState['impostorResult'] = null;
+  private albums: Album[] = [];
+  private heldAlbums: Record<string, string> = {};
+  private drafts: Record<string, string> = {};
   private round = 0;
   private challenges: string[] = [];
   private endsAt = 0;
@@ -105,12 +118,17 @@ export class HostEngine {
   private roundDelta: Record<string, number> = {};
   private genDone = 0;
   private genTotal = 0;
-  private demo = false;
+  private genError = '';
+  private genErrorKind: GenFailureKind | '' = '';
   private destroyed = false;
   private resending = false;
   private genToken = 0;
   private revealTimerArmed = false;
   private imageCtrls = new Set<AbortController>();
+  private pregen = new Map<string, { key: string; promise: Promise<string>; failed: boolean }>();
+  private lazyPushed = new Map<string, number>();
+  private revealedImages = new Set<string>();
+  private genResults = new Map<string, string>();
   private lastCheckpointAt = 0;
   private lastCheckpointPhase: Phase | '' = '';
   private lastCheckpointSubmitted = 0;
@@ -121,15 +139,15 @@ export class HostEngine {
     this.mode = o.mode || 'classic';
     this.players.push({ id: o.hostId, name: cleanName(o.hostName) || 'Host', avatar: 0, score: 0, online: true });
     if (checkpoint) {
-      // Tolerant restore: a corrupt or older checkpoint merges defaults for
-      // missing fields instead of rejecting the whole room.
       let saved: any;
       try { saved = JSON.parse(checkpoint); } catch { throw new Error('This room could not be restored.'); }
-      if (saved.version !== 1 || saved.code !== o.code || saved.hostId !== o.hostId || !saved.data || !Array.isArray(saved.data.players)) throw new Error('This room could not be restored.');
+      if (saved.version !== 1 || saved.code !== o.code || saved.hostId !== o.hostId || !saved.data || !Array.isArray(saved.data.players)) {
+        throw new Error('This room could not be restored.');
+      }
       for (const key of SAVED_FIELDS) {
         if (key in saved.data) (this as unknown as Record<string, unknown>)[key] = saved.data[key];
       }
-      const host = this.players.find(p => p.id === o.hostId);
+      const host = this.players.find((p) => p.id === o.hostId);
       if (!host) throw new Error('The saved host is missing.');
       host.online = true;
     }
@@ -137,12 +155,27 @@ export class HostEngine {
   }
 
   checkpoint(): string {
-    return JSON.stringify({ version: 1, code: this.o.code, hostId: this.o.hostId, data: Object.fromEntries(SAVED_FIELDS.map(key => [key, this[key]])) });
+    return JSON.stringify({
+      version: 1,
+      code: this.o.code,
+      hostId: this.o.hostId,
+      data: Object.fromEntries(SAVED_FIELDS.map((key) => [key, this[key]])),
+    });
   }
 
-  // Re-arm absolute deadlines rather than giving a refreshed tab a fresh timer.
   resume() {
-    Object.entries(this.images).forEach(([id, data]) => this.o.onImage(id, data));
+    if (this.mode === 'classic') {
+      if (this.phase === 'write') {
+        const hostHeld = heldAlbumImage(this.albums, this.heldAlbums, this.o.hostId);
+        if (hostHeld && this.images[hostHeld]) this.o.onImage(hostHeld, this.images[hostHeld]);
+      } else if (this.phase === 'reveal') {
+        this.revealedImages.forEach((id) => {
+          if (this.images[id]) this.o.onImage(id, this.images[id]);
+        });
+      }
+    } else {
+      Object.entries(this.images).forEach(([id, data]) => this.o.onImage(id, data));
+    }
     this.sendSecret(this.o.hostId);
     this.resendImages();
     const remaining = Math.max(0, this.endsAt - Date.now());
@@ -151,13 +184,33 @@ export class HostEngine {
       void this.generate();
       return;
     }
+    if (this.phase === 'write') {
+      if (this.mode === 'draw') {
+        Object.entries(this.sketches).forEach(([id, img]) => this.startPregen(id, DRAW_ENHANCE_PROMPT, img));
+      } else if (this.mode === 'classic' || this.mode === 'impostor') {
+        this.submitted.forEach((id) => {
+          if (!this.prompts[id]) return;
+          this.startPregen(id, this.mode === 'classic' ? enhanceClassicPrompt(this.prompts[id]) : this.prompts[id]);
+        });
+      }
+    } else if (this.phase === 'sabotage') {
+      Object.entries(this.sabotages).forEach(([id, s]) => {
+        if (this.prompts[s.owner]) this.startPregen(id, `${this.prompts[s.owner]}, ${s.twist}`);
+      });
+    }
     const next: Partial<Record<Phase, () => void>> = {
-      write: () => this.afterWrite(), sabotage: () => { void this.generate(); },
-      guess: () => this.toReveal(), reveal: () => this.afterReveal(),
-      discuss: () => this.startVote(), vote: () => this.resolveVote(), scores: () => this.afterScores(),
+      write: () => this.afterWrite(),
+      sabotage: () => { void this.generate(); },
+      guess: () => this.toReveal(),
+      reveal: this.mode === 'classic' ? undefined : () => this.afterReveal(),
+      discuss: () => this.startVote(),
+      vote: () => this.resolveVote(),
+      scores: () => this.afterScores(),
     };
     const advance = next[this.phase];
-    if (advance) this.setTimer(this.phase === 'write' ? Math.max(0, this.endsAt + WRITE_GRACE_MS - Date.now()) : remaining, advance);
+    if (advance) {
+      this.setTimer(this.phase === 'write' ? Math.max(0, this.endsAt + WRITE_GRACE_MS - Date.now()) : remaining, advance);
+    }
     this.emit();
   }
 
@@ -167,28 +220,39 @@ export class HostEngine {
   }
 
   snapshot(): GameState {
-    // Leaks closed on purpose: the sabotage answer (original author + twist)
-    // stays hidden until reveal. The impostor image->owner map is sent from
-    // discussion onward: knowing who made each picture is the point of the
-    // discussion, and it never reveals the impostor by itself — the secret
-    // words stay private until the reveal.
     const atReveal = this.phase === 'reveal';
     const showOwners = this.mode === 'impostor' && ['discuss', 'vote', 'reveal'].includes(this.phase);
+    const totalRounds =
+      this.mode === 'classic'
+        ? Math.max(this.albums.length || this.players.filter((p) => p.online).length, this.round)
+        : ROUNDS;
     return {
-      discussion: this.discussion.map(m => ({ ...m })),
+      discussion: this.discussion.map((m) => ({ ...m })),
       mode: this.mode,
       gameId: this.gameId,
-      activeEntry: this.mode === 'sabotage' && atReveal && this.gallery[this.current] ? { owner: this.gallery[this.current].originalOwner!, prompt: this.gallery[this.current].prompt, twist: this.gallery[this.current].twist! } : null,
+      activeEntry:
+        this.mode === 'sabotage' && atReveal && this.gallery[this.current]
+          ? { owner: this.gallery[this.current].originalOwner!, prompt: this.gallery[this.current].prompt, twist: this.gallery[this.current].twist! }
+          : null,
       choices: [...this.choices],
-      imageOwners: showOwners ? Object.fromEntries(this.gallery.map(g => [g.id, g.owner])) : {},
+      imageOwners: showOwners ? Object.fromEntries(this.gallery.map((g) => [g.id, g.owner])) : {},
       impostorResult: this.impostorResult,
+      albums: snapshotAlbums(this.albums, atReveal || this.phase === 'final'),
+      heldAlbums: { ...this.heldAlbums },
       code: this.o.code,
       hostId: this.o.hostId,
       phase: this.phase,
       round: this.round,
-      totalRounds: ROUNDS,
+      totalRounds,
       players: this.players.map((p) => ({ ...p })),
-      challenge: this.mode === 'impostor' ? 'Find the impostor' : this.mode === 'draw' ? 'Guess the secret subject' : this.challenges[this.round - 1] ?? '',
+      challenge:
+        this.mode === 'classic'
+          ? ''
+          : this.mode === 'impostor'
+            ? 'Find the impostor'
+            : this.mode === 'draw'
+              ? 'Guess the secret subject'
+              : this.challenges[this.round - 1] ?? '',
       endsIn: this.endsAt ? Math.max(0, this.endsAt - Date.now()) : 0,
       duration: this.duration,
       submitted: [...this.submitted],
@@ -200,7 +264,8 @@ export class HostEngine {
       roundDelta: { ...this.roundDelta },
       genDone: this.genDone,
       genTotal: this.genTotal,
-      demo: this.demo,
+      genError: this.genError,
+      genErrorKind: this.genErrorKind,
       rev: this.rev,
     };
   }
@@ -213,24 +278,13 @@ export class HostEngine {
     if (this.destroyed) return;
     this.rev++;
     this.o.onState(this.snapshot());
-    // Checkpoint at most once a second, but always on a phase change and
-    // always when a submission or a vote lands: the payload includes the
-    // round's images, and serialising it on every guess/vote risked blowing
-    // the ~5 MB sessionStorage quota — while skipping phase changes would
-    // restore a stale phase after a refresh, and skipping a sabotage
-    // submission would restore a round where that player can submit again.
-    // The throttle only advances when the write actually landed: a failed
-    // write (storage unavailable) must not mark the phase as checkpointed,
-    // or the next emit would skip the write and recovery would restore a
-    // stale phase.
+    // Throttle routine checkpoint writes because the payload includes all generated images.
     const now = Date.now();
     const phaseChanged = this.phase !== this.lastCheckpointPhase;
     const votesChanged = this.submitted.length !== this.lastCheckpointSubmitted || Object.keys(this.choices).length !== this.lastCheckpointChoices;
     if (phaseChanged || votesChanged || now - this.lastCheckpointAt >= 1000) {
       let saved = false;
       try { saved = this.o.onCheckpoint?.(this.checkpoint()) !== false; } catch { saved = false; }
-      // A failed write still rate-limits retries (once a second), but does
-      // not mark the phase as checkpointed, so the next emit retries it.
       this.lastCheckpointAt = now;
       if (saved) {
         this.lastCheckpointPhase = this.phase;
@@ -262,6 +316,8 @@ export class HostEngine {
     this.clearTimer();
     this.imageCtrls.forEach((c) => c.abort());
     this.imageCtrls.clear();
+    this.pregen.clear();
+    this.genResults.clear();
   }
 
   hello(id: string, rawName: string) {
@@ -307,18 +363,33 @@ export class HostEngine {
     if (idx < 0) return;
     if (this.phase === 'lobby') this.players.splice(idx, 1);
     else this.players[idx].online = false;
+
+    if (this.mode === 'classic' && this.phase === 'write' && this.heldAlbums[id] && !this.submitted.includes(id)) {
+      const albumId = this.heldAlbums[id];
+      delete this.heldAlbums[id];
+      delete this.drafts[id];
+      const album = this.albums.find((a) => a.id === albumId);
+      if (album) {
+        const replacement = this.players.find(
+          (p) => p.online && !this.heldAlbums[p.id] && !album.touchedBy.includes(p.id),
+        );
+        if (replacement) {
+          this.heldAlbums[replacement.id] = albumId;
+          album.touchedBy.push(replacement.id);
+          if (!this.participants.includes(replacement.id)) this.participants.push(replacement.id);
+          this.deliverHeldImage(replacement.id);
+        }
+      }
+    }
+
     this.emit();
     this.checkProgress();
     this.endIfTooFewPlayers();
   }
 
-  // A game that drops below its mode's minimum mid-round ends cleanly at
-  // the final screen instead of playing on solo with a void mechanic.
   private endIfTooFewPlayers() {
     if (this.phase === 'lobby' || this.phase === 'final') return;
-    // Not during write/sabotage: a player who dropped may still rejoin
-    // before the round is decided, and the round-boundary check in
-    // nextRound() ends the game cleanly if they do not come back.
+    // Allow brief disconnects during writing; round boundaries enforce player minimums.
     if (this.phase === 'write' || this.phase === 'sabotage') return;
     if (this.players.filter((p) => p.online).length < this.minPlayers()) {
       this.genToken++;
@@ -342,10 +413,11 @@ export class HostEngine {
 
   sketch(id: string, image: string): boolean {
     if (this.mode !== 'draw' || this.phase !== 'write' || !this.participants.includes(id) || this.submitted.includes(id)) return false;
-    if (typeof image !== 'string' || image.length > 90000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image)) return false;
+    if (typeof image !== 'string' || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image)) return false;
     this.sketches[id] = image;
     this.prompts[id] = this.secrets[id].word!;
     this.submitted.push(id);
+    this.startPregen(id, DRAW_ENHANCE_PROMPT, image);
     this.emit();
     this.checkProgress();
     return true;
@@ -354,21 +426,18 @@ export class HostEngine {
   sabotage(id: string, owner: string, twist: string, round = this.round): boolean {
     if (round !== this.round) return false;
     if (this.phase !== 'sabotage' || !this.participants.includes(id) || this.submitted.includes(id) || owner === id || !this.participants.includes(owner)) return false;
-    // One victim per round: without this two saboteurs could curse the same
-    // prompt twice while another player's prompt never appears at all.
     if (Object.values(this.sabotages).some((s) => s.owner === owner)) return false;
-    const clean = String(twist || '').trim().slice(0, 60);
+    const clean = String(twist || '').trim();
     if (!clean) return false;
     this.sabotages[id] = { owner, twist: clean };
     this.submitted.push(id);
+    if (this.prompts[owner]) this.startPregen(id, `${this.prompts[owner]}, ${clean}`);
     this.emit();
     this.checkProgress();
     return true;
   }
 
   chat(id: string, text: string): boolean {
-    // Chat only during discussion: votes are supposed to be secret, and
-    // players were able to lobby each other while voting.
     if (this.mode !== 'impostor' || this.phase !== 'discuss' || !this.participants.includes(id)) return false;
     const clean = String(text || '').trim().slice(0, 200);
     if (!clean || Date.now() - (this.lastChat[id] || 0) < 1000) return false;
@@ -382,20 +451,19 @@ export class HostEngine {
     if (this.phase !== 'vote' || !this.participants.includes(id) || id === target || !this.participants.includes(target) || this.guesses[id]) return false;
     this.guesses[id] = { target, at: 0 };
     this.emit();
-    if (this.participants.filter(p => this.isOnline(p)).every(p => this.guesses[p])) this.resolveVote();
+    if (this.participants.filter((p) => this.isOnline(p)).every((p) => this.guesses[p])) this.resolveVote();
     return true;
   }
 
   start(): boolean {
-    // After a finished game the host can start again directly; reset() is
-    // folded in instead of leaving the button apparently dead.
     if (this.phase === 'final') this.reset();
     if (this.phase !== 'lobby') return false;
     if (this.players.filter((p) => p.online).length < this.minPlayers()) return false;
-    this.challenges = pickChallenges(ROUNDS);
-    // Deal word pairs without replacement for the whole game instead of
-    // re-drawing from the pair list every round.
+    this.challenges = this.mode === 'classic' ? [] : pickChallenges(ROUNDS);
     this.wordPairs = shuffle(WORD_PAIRS).map((pair) => shuffle(pair));
+    this.albums = [];
+    this.heldAlbums = {};
+    this.drafts = {};
     this.round = 0;
     this.players.forEach((p) => (p.score = 0));
     this.nextRound();
@@ -403,15 +471,12 @@ export class HostEngine {
   }
 
   reset() {
-    // Invalidate any in-flight generation: without the token, a generate()
-    // that was awaiting images would rebuild the gallery and silently turn
-    // the fresh lobby back into a live game.
     this.genToken++;
     this.clearTimer();
     this.imageCtrls.forEach((c) => c.abort());
     this.imageCtrls.clear();
-    // Keep offline players (marked offline) instead of dropping them: a
-    // briefly disconnected player used to lose their seat and score.
+    this.pregen.clear();
+    this.genResults.clear();
     this.players.forEach((p) => (p.score = 0));
     this.phase = 'lobby';
     this.gameId = uid();
@@ -420,15 +485,18 @@ export class HostEngine {
     this.duration = 0;
     this.gallery = [];
     this.images = {};
+    this.lazyPushed.clear();
+    this.revealedImages.clear();
     this.creators = [];
     this.submitted = [];
     this.guesses = {};
     this.reveal = null;
     this.roundDelta = {};
     this.roundStartScores = {};
-    this.demo = false;
     this.genDone = 0;
     this.genTotal = 0;
+    this.genError = '';
+    this.genErrorKind = '';
     this.secrets = {};
     this.sketches = {};
     this.sabotages = {};
@@ -441,6 +509,9 @@ export class HostEngine {
     this.challenges = [];
     this.participants = [];
     this.prompts = {};
+    this.albums = [];
+    this.heldAlbums = {};
+    this.drafts = {};
     this.current = 0;
     this.guessStart = 0;
     this.revealTimerArmed = false;
@@ -459,20 +530,30 @@ export class HostEngine {
     else if (this.phase === 'scores') this.afterScores();
   }
 
-  // Host escape hatch for a stuck generation: cancel the in-flight work
-  // and end the round at the scores screen instead of wedging forever.
   skipGeneration() {
     if (this.phase !== 'generating') return;
     this.genToken++;
     this.clearTimer();
     this.imageCtrls.forEach((c) => c.abort());
     this.imageCtrls.clear();
-    this.finishRound();
+    this.pregen.clear();
+    this.genResults.clear();
+    this.genError = '';
+    this.genErrorKind = '';
+    if (this.mode === 'classic') this.startClassicReveal();
+    else this.finishRound();
+  }
+
+  retryGeneration() {
+    if (this.phase !== 'generating') return;
+    this.genError = '';
+    this.genErrorKind = '';
+    void this.runGeneration();
   }
 
   private nextRound() {
-    // Applies to every mode now: Classic used to keep playing solo.
-    if (this.players.filter(p => p.online).length < this.minPlayers()) {
+    const online = this.players.filter((p) => p.online).map((p) => p.id);
+    if (online.length < this.minPlayers()) {
       this.clearTimer();
       this.phase = 'final';
       this.endsAt = 0;
@@ -483,6 +564,7 @@ export class HostEngine {
     this.round++;
     this.phase = 'write';
     this.prompts = {};
+    this.drafts = {};
     this.sketches = {};
     this.sabotages = {};
     this.secrets = {};
@@ -493,6 +575,8 @@ export class HostEngine {
     this.submitted = [];
     this.gallery = [];
     this.images = {};
+    this.lazyPushed.clear();
+    this.revealedImages.clear();
     this.creators = [];
     this.reveal = null;
     this.current = 0;
@@ -500,32 +584,54 @@ export class HostEngine {
     this.roundDelta = {};
     this.genDone = 0;
     this.genTotal = 0;
-    this.participants = this.players.filter((p) => p.online).map((p) => p.id);
+    this.genError = '';
+    this.genErrorKind = '';
+    this.pregen.clear();
+    this.genResults.clear();
+    this.participants = online;
     this.roundStartScores = Object.fromEntries(this.players.map((p) => [p.id, p.score]));
-    if (this.mode === 'impostor') {
-      // Fresh random pick every round: anyone can be the impostor twice in
-      // a row, so nobody can count a rotation to work out who it is.
+
+    if (this.mode === 'classic') {
+      this.albums = createAlbums(online);
+      this.heldAlbums = Object.fromEntries(this.albums.map((a) => [a.originId, a.id]));
+    } else if (this.mode === 'impostor') {
       this.impostor = shuffle(this.participants)[0];
       this.words = this.wordPairs[this.round - 1] || shuffle(WORD_PAIRS)[0];
-      this.participants.forEach(id => this.secrets[id] = { round: this.round, word: this.words[id === this.impostor ? 1 : 0] });
+      this.participants.forEach((id) => (this.secrets[id] = { round: this.round, word: this.words[id === this.impostor ? 1 : 0] }));
     } else if (this.mode === 'draw') {
       const subjects = shuffle(SUBJECTS);
-      this.participants.forEach((id, i) => this.secrets[id] = { round: this.round, word: subjects[i] });
+      this.participants.forEach((id, i) => (this.secrets[id] = { round: this.round, word: subjects[i] }));
     }
-    this.participants.forEach(id => this.sendSecret(id));
-    this.duration = this.mode === 'draw' ? 20000 : WRITE_MS;
+
+    this.participants.forEach((id) => this.sendSecret(id));
+    this.duration = this.mode === 'draw' ? DRAW_MS : WRITE_MS;
     this.endsAt = Date.now() + this.duration;
     this.setTimer(this.duration + WRITE_GRACE_MS, () => this.afterWrite());
     this.emit();
   }
 
+  draft(id: string, text: string, round = this.round): boolean {
+    if (this.phase !== 'write' || round !== this.round || this.mode === 'draw') return false;
+    if (!this.participants.includes(id) || this.submitted.includes(id)) return false;
+    if (this.mode === 'classic' && !this.heldAlbums[id]) return false;
+    const clean = String(text || '').trim();
+    if (clean) this.drafts[id] = clean;
+    else delete this.drafts[id];
+    return true;
+  }
+
   prompt(id: string, text: string): boolean {
     if (this.phase !== 'write' || this.mode === 'draw') return false;
     if (!this.participants.includes(id) || this.submitted.includes(id)) return false;
-    const clean = String(text || '').trim().slice(0, 200);
+    if (this.mode === 'classic' && !this.heldAlbums[id]) return false;
+    const clean = String(text || '').trim();
     if (!clean) return false;
     this.prompts[id] = clean;
+    delete this.drafts[id];
     this.submitted.push(id);
+    if (this.mode === 'classic' || this.mode === 'impostor') {
+      this.startPregen(id, this.mode === 'classic' ? enhanceClassicPrompt(clean) : clean);
+    }
     this.emit();
     this.checkProgress();
     return true;
@@ -537,9 +643,6 @@ export class HostEngine {
     if (!g || g.id !== imgId || g.owner === id || (this.mode !== 'draw' && target === id)) return false;
     if (this.guesses[id] || !this.players.some((p) => p.id === id)) return false;
     if (!this.participants.includes(id) || !(this.mode === 'draw' ? this.choices : this.creators).includes(target)) return false;
-    // Prefer the client's own tap timestamp (sent with the guess) so a fast
-    // player on a slow connection is not scored worse than a slower player
-    // on a fast one. Fall back to the host's receipt time.
     const elapsed = typeof at === 'number' && at >= 0 && at <= GUESS_MS ? at : Date.now() - this.guessStart;
     this.guesses[id] = { target, at: elapsed };
     this.emit();
@@ -550,29 +653,44 @@ export class HostEngine {
   private checkProgress() {
     if (this.destroyed) return;
     if (this.phase === 'write') {
-      const need = this.participants.filter((id) => this.isOnline(id));
+      const need =
+        this.mode === 'classic'
+          ? Object.keys(this.heldAlbums).filter((id) => this.isOnline(id))
+          : this.participants.filter((id) => this.isOnline(id));
       if (need.every((id) => this.submitted.includes(id))) this.afterWrite();
     } else if (this.phase === 'sabotage') {
-      if (this.participants.filter(id => this.isOnline(id)).every(id => this.submitted.includes(id))) void this.generate();
+      if (this.participants.filter((id) => this.isOnline(id)).every((id) => this.submitted.includes(id))) void this.generate();
     } else if (this.phase === 'vote') {
-      if (this.participants.filter(id => this.isOnline(id)).every(id => this.guesses[id])) this.resolveVote();
+      if (this.participants.filter((p) => this.isOnline(p)).every((p) => this.guesses[p])) this.resolveVote();
     } else if (this.phase === 'guess') {
       const g = this.gallery[this.current];
       if (!g) return;
-      // Only participants can guess; waiting on a reconnected non-participant
-      // used to stall every guess round to the full timer.
       const need = this.participants.filter((id) => this.isOnline(id) && id !== g.owner);
       if (need.every((id) => this.guesses[id]) && !this.revealTimerArmed) {
         this.revealTimerArmed = true;
-        this.setTimer(need.length ? 700 : 1500, () => { this.revealTimerArmed = false; this.toReveal(); });
+        this.setTimer(need.length ? 700 : 1500, () => {
+          this.revealTimerArmed = false;
+          this.toReveal();
+        });
       }
     }
   }
 
-  private async makeImage(prompt: string, sketch?: string): Promise<{ data: string; demo: boolean }> {
+  private startPregen(id: string, prompt: string, sketch?: string): void {
+    const key = `${prompt}\0${sketch || ''}`;
+    const existing = this.pregen.get(id);
+    if (existing && existing.key === key && !existing.failed) return;
+    const entry = { key, failed: false, promise: null as unknown as Promise<string> };
+    entry.promise = this.makeImage(prompt, sketch);
+    entry.promise.catch(() => {
+      entry.failed = true;
+    });
+    this.pregen.set(id, entry);
+  }
+
+  private async makeImage(prompt: string, sketch?: string): Promise<string> {
     const ctl = new AbortController();
     this.imageCtrls.add(ctl);
-    const to = setTimeout(() => ctl.abort(), 50000);
     try {
       const res = await fetch('/api/generate', {
         method: 'POST',
@@ -580,30 +698,55 @@ export class HostEngine {
         body: JSON.stringify({ prompt, sketch }),
         signal: ctl.signal,
       });
-      clearTimeout(to);
-      const json = await res.json();
-      if (json?.image) {
-        const shrunk = await shrinkImage(json.image);
-        return { data: shrunk ?? demoImage('fallback'), demo: !!json?.demo };
+      const json = await res.json().catch(() => null);
+      if (res.ok === false || !json?.image) {
+        // The route answers 'limit-reached' when the daily free allocation is
+        // used up; anything else is a plain outage. Carry the kind on the
+        // error so the game shows the honest message for each case.
+        const kind: GenFailureKind = json?.error === 'limit-reached' ? 'limit-reached' : 'ai-unavailable';
+        throw Object.assign(new Error(GEN_ERROR_COPY[kind]), { kind });
       }
-    } catch {
-      // fall through to the local demo image
+      const shrunk = await shrinkImage(json.image);
+      if (!shrunk) throw new Error('Generated image could not be processed.');
+      return shrunk;
     } finally {
-      clearTimeout(to);
       this.imageCtrls.delete(ctl);
     }
-    return { data: sketch ? demoSketch(sketch) : demoImage('fallback'), demo: true };
   }
 
   private afterWrite() {
     if (this.phase !== 'write') return;
-    if (this.mode !== 'sabotage') { void this.generate(); return; }
-    // Distinct fallbacks per idle player instead of one shared potato.
-    this.participants.forEach((id, i) => { this.prompts[id] ||= FALLBACK_PROMPTS[i % FALLBACK_PROMPTS.length]; });
+    if (this.mode === 'classic') {
+      for (const [id, albumId] of Object.entries(this.heldAlbums)) {
+        if (this.submitted.includes(id)) continue;
+        const draft = this.drafts[id]?.trim();
+        if (draft) {
+          this.prompts[id] = draft;
+          delete this.drafts[id];
+          this.submitted.push(id);
+        } else {
+          const album = this.albums.find((a) => a.id === albumId);
+          if (album && !album.touchedBy.includes(id)) album.touchedBy.push(id);
+          delete this.heldAlbums[id];
+        }
+      }
+      void this.generate();
+      return;
+    }
+    if (this.mode !== 'sabotage') {
+      void this.generate();
+      return;
+    }
+    this.participants.forEach((id, i) => {
+      this.prompts[id] ||= FALLBACK_PROMPTS[i % FALLBACK_PROMPTS.length];
+    });
     this.phase = 'sabotage';
     this.submitted = [];
-    this.participants.forEach(id => {
-      this.secrets[id] = { round: this.round, prompts: this.participants.filter(p => p !== id).map(owner => ({ owner, prompt: this.prompts[owner] })) };
+    this.participants.forEach((id) => {
+      this.secrets[id] = {
+        round: this.round,
+        prompts: this.participants.filter((p) => p !== id).map((owner) => ({ owner, prompt: this.prompts[owner] })),
+      };
       this.sendSecret(id);
     });
     this.duration = 25000;
@@ -612,113 +755,320 @@ export class HostEngine {
     this.emit();
   }
 
+  private buildJobPrompt(j: { prompt: string; twist?: string; sketch?: string; subject?: string }): string {
+    if (j.twist) return `${j.prompt}, ${j.twist}`;
+    if (j.subject) {
+      return j.sketch
+        ? DRAW_ENHANCE_PROMPT
+        : `A realistic real-world photograph of ${j.subject}, natural lighting, sharp focus`;
+    }
+    return j.prompt;
+  }
+
   private async generate() {
     if (this.phase !== 'write' && this.phase !== 'sabotage') return;
-    const token = ++this.genToken;
-    const stale = () => this.destroyed || token !== this.genToken;
     this.clearTimer();
     this.phase = 'generating';
     this.endsAt = 0;
     this.duration = 0;
-    // Watchdog: if generation is still stuck after 150 s (a failed
-    // broadcast, a hung model call), end the round instead of wedging.
-    const watchdog = setTimeout(() => { if (!stale() && this.phase === 'generating') this.skipGeneration(); }, GEN_WATCHDOG_MS);
-    try {
-      const jobs = this.participants.map(id => {
+    this.genResults.clear();
+    this.genError = '';
+    this.genErrorKind = '';
+    await this.runGeneration();
+  }
+
+  private async runGeneration() {
+    if (this.phase !== 'generating') return;
+    const token = ++this.genToken;
+    const stale = () => this.destroyed || token !== this.genToken;
+
+    if (this.mode === 'classic') {
+      await this.runClassicGeneration(stale);
+      return;
+    }
+
+    const jobs = this.participants
+      .map((id) => {
         if (this.mode === 'sabotage') {
           const sabotage = this.sabotages[id];
           const auto = !sabotage;
-          const s = sabotage || { owner: shuffle(this.participants.filter(p => p !== id))[0], twist: shuffle(TWISTS)[0] };
-          return { id, prompt: this.prompts[s.owner], originalOwner: s.owner, twist: s.twist, sketch: undefined as string | undefined, subject: undefined as string | undefined, auto };
+          const s = sabotage || { owner: shuffle(this.participants.filter((p) => p !== id))[0], twist: shuffle(TWISTS)[0] };
+          return {
+            id,
+            prompt: this.prompts[s.owner],
+            originalOwner: s.owner,
+            twist: s.twist,
+            sketch: undefined as string | undefined,
+            subject: undefined as string | undefined,
+            auto,
+          };
         }
         if (this.mode === 'draw') {
-          // A player who never sketched gets no entry when others did: the
-          // old behaviour generated an image straight from the secret
-          // subject (trivially guessable) and still earned owner points.
-          // But if nobody sketched at all, everyone gets a subject image
-          // (marked auto, so it earns no owner points) so the round still
-          // plays instead of skipping straight to scores.
           const anySketched = this.participants.some((p) => this.sketches[p]);
           if (!this.sketches[id] && anySketched) return null;
           const subject = this.secrets[id].word;
-          return { id, prompt: subject, sketch: this.sketches[id], subject, originalOwner: undefined as string | undefined, twist: undefined as string | undefined, auto: !this.sketches[id] };
+          return {
+            id,
+            prompt: subject,
+            sketch: this.sketches[id],
+            subject,
+            originalOwner: undefined as string | undefined,
+            twist: undefined as string | undefined,
+            auto: !this.sketches[id],
+          };
         }
         const idx = this.participants.indexOf(id);
-        return { id, prompt: this.prompts[id] || (this.isOnline(id) ? FALLBACK_PROMPTS[idx % FALLBACK_PROMPTS.length] : ''), sketch: undefined as string | undefined, subject: undefined as string | undefined, originalOwner: undefined as string | undefined, twist: undefined as string | undefined, auto: false };
-      }).filter((j): j is NonNullable<typeof j> => !!j && !!j.prompt);
-      this.genTotal = jobs.length;
-      this.genDone = 0;
-      this.demo = false;
-      this.emit();
-      if (!jobs.length) {
-        this.finishRound();
-        return;
-      }
+        return {
+          id,
+          prompt: this.prompts[id] || (this.isOnline(id) ? FALLBACK_PROMPTS[idx % FALLBACK_PROMPTS.length] : ''),
+          sketch: undefined as string | undefined,
+          subject: undefined as string | undefined,
+          originalOwner: undefined as string | undefined,
+          twist: undefined as string | undefined,
+          auto: false,
+        };
+      })
+      .filter((j): j is NonNullable<typeof j> => !!j && !!j.prompt);
 
-      const results = await Promise.all(
-        jobs.map(async (j) => {
-          try {
-            const { data, demo } = await this.makeImage(j.twist ? `${j.prompt}, ${j.twist}` : j.subject ? `Redraw this rough sketch as a hilariously ruined, cursed version: ${shuffle(RUIN_STYLES)[0]}. Keep it barely recognizable, messy and wrong on purpose. No text or labels.` : j.prompt, j.sketch);
-            if (demo) this.demo = true;
-            this.genDone++;
-            this.emit();
-            return { ...j, data };
-          } catch {
-            // One bad job must not kill the round: fall back to demo art.
-            this.demo = true;
-            this.genDone++;
-            this.emit();
-            return { ...j, data: demoImage('fallback') };
-          }
-        }),
-      );
-      if (stale()) return;
+    this.genTotal = jobs.length;
+    this.genDone = jobs.filter((j) => this.genResults.has(j.id)).length;
+    this.genError = '';
+    this.genErrorKind = '';
+    this.emit();
+    if (!jobs.length) {
+      this.finishRound();
+      return;
+    }
 
-      const entries: Entry[] = shuffle(results).map((r) => {
-        const id = 'i' + uid() + uid();
-        this.images[id] = r.data;
-        return { id, owner: r.id, prompt: r.prompt, originalOwner: r.originalOwner, twist: r.twist, sketch: r.sketch, subject: r.subject, auto: r.auto };
-      });
-      this.gallery = entries;
-      this.creators = this.players.filter((p) => entries.some((e) => e.owner === p.id)).map((p) => p.id);
+    const outcomes = await Promise.all(
+      jobs.map(async (j) => {
+        const cached = this.genResults.get(j.id);
+        if (cached) return { ok: true as const, entry: { ...j, data: cached } };
 
-      // A failed broadcast drops just that picture (with a retry), not the
-      // whole round — previously one rejection wedged the game forever.
-      const sent: Entry[] = [];
-      for (const e of entries) {
-        if (stale()) return;
+        const finalPrompt = this.buildJobPrompt(j);
+        const key = `${finalPrompt}\0${j.sketch || ''}`;
+        const existing = this.pregen.get(j.id);
+        this.pregen.delete(j.id);
+        const promise = existing && !existing.failed && existing.key === key ? existing.promise : this.makeImage(finalPrompt, j.sketch);
+
         try {
-          this.o.onImage(e.id, this.images[e.id]);
-          this.o.send({ t: 'mine', to: e.owner, id: e.id });
+          const data = await promise;
+          if (!stale()) {
+            this.genResults.set(j.id, data);
+            this.genDone = this.genResults.size;
+            this.emit();
+          }
+          return { ok: true as const, entry: { ...j, data } };
+        } catch (err) {
+          const f = genFailureOf(err);
+          return { ok: false as const, error: f.message, kind: f.kind };
+        }
+      }),
+    );
+    if (stale()) return;
+
+    const failed = outcomes.find((o) => !o.ok);
+    if (failed && !failed.ok) {
+      this.genError = failed.error;
+      this.genErrorKind = failed.kind;
+      this.emit();
+      return;
+    }
+
+    const results = outcomes.map((o) => (o as { ok: true; entry: typeof jobs[number] & { data: string } }).entry);
+    const entries: Entry[] = shuffle(results).map((r) => {
+      const id = 'i' + uid() + uid();
+      this.images[id] = r.data;
+      return { id, owner: r.id, prompt: r.prompt, originalOwner: r.originalOwner, twist: r.twist, sketch: r.sketch, subject: r.subject, auto: r.auto };
+    });
+    this.gallery = entries;
+    this.creators = this.players.filter((p) => entries.some((e) => e.owner === p.id)).map((p) => p.id);
+
+    const sent: Entry[] = [];
+    for (const e of entries) {
+      if (stale()) return;
+      try {
+        this.o.onImage(e.id, this.images[e.id]);
+        this.o.send({ t: 'mine', to: e.owner, id: e.id });
+        await this.o.sendImage(e.id, this.images[e.id]);
+        sent.push(e);
+      } catch {
+        try {
           await this.o.sendImage(e.id, this.images[e.id]);
           sent.push(e);
         } catch {
-          try {
-            await this.o.sendImage(e.id, this.images[e.id]);
-            sent.push(e);
-          } catch {
-            delete this.images[e.id];
-          }
+          delete this.images[e.id];
         }
       }
-      this.gallery = sent;
-      this.creators = this.players.filter((p) => sent.some((e) => e.owner === p.id)).map((p) => p.id);
-      if (!sent.length) {
-        this.finishRound();
-        return;
-      }
-      await sleep(900);
-      if (stale()) return;
-      if (this.mode === 'impostor') {
-        this.phase = 'discuss';
-        this.duration = 30000;
-        this.endsAt = Date.now() + this.duration;
-        this.setTimer(this.duration, () => this.startVote());
-        this.emit();
-      } else this.startGuess(0);
-    } finally {
-      clearTimeout(watchdog);
     }
+    this.gallery = sent;
+    this.creators = this.players.filter((p) => sent.some((e) => e.owner === p.id)).map((p) => p.id);
+    if (!sent.length) {
+      this.finishRound();
+      return;
+    }
+    await sleep(900);
+    if (stale()) return;
+    if (this.mode === 'impostor') {
+      this.phase = 'discuss';
+      this.duration = 30000;
+      this.endsAt = Date.now() + this.duration;
+      this.setTimer(this.duration, () => this.startVote());
+      this.emit();
+    } else this.startGuess(0);
+  }
+
+  private async runClassicGeneration(stale: () => boolean): Promise<void> {
+    const jobs = Object.entries(this.heldAlbums)
+      .filter(([id]) => !!this.prompts[id]?.trim())
+      .map(([id, albumId]) => {
+        const prompt = this.prompts[id].trim();
+        return { id, albumId, prompt, imagePrompt: enhanceClassicPrompt(prompt) };
+      });
+
+    this.genTotal = jobs.length;
+    this.genDone = jobs.filter((j) => this.genResults.has(j.id)).length;
+    this.genError = '';
+    this.genErrorKind = '';
+    this.emit();
+    if (!jobs.length) {
+      this.dealOrReveal();
+      return;
+    }
+
+    const outcomes = await Promise.all(
+      jobs.map(async (j) => {
+        const cached = this.genResults.get(j.id);
+        if (cached) return { ok: true as const, job: j, data: cached };
+
+        const key = `${j.imagePrompt}\0`;
+        const existing = this.pregen.get(j.id);
+        this.pregen.delete(j.id);
+        const promise = existing && !existing.failed && existing.key === key ? existing.promise : this.makeImage(j.imagePrompt);
+
+        try {
+          const data = await promise;
+          if (!stale()) {
+            this.genResults.set(j.id, data);
+            this.genDone = this.genResults.size;
+            this.emit();
+          }
+          return { ok: true as const, job: j, data };
+        } catch (err) {
+          const f = genFailureOf(err);
+          return { ok: false as const, error: f.message, kind: f.kind };
+        }
+      }),
+    );
+    if (stale()) return;
+
+    const failed = outcomes.find((o) => !o.ok);
+    if (failed && !failed.ok) {
+      this.genError = failed.error;
+      this.genErrorKind = failed.kind;
+      this.emit();
+      return;
+    }
+
+    const created: { id: string; albumId: string; playerId: string; prompt: string }[] = [];
+    for (const outcome of outcomes) {
+      if (!outcome.ok) continue;
+      const imgId = 'i' + uid() + uid();
+      this.images[imgId] = outcome.data;
+      created.push({ id: imgId, albumId: outcome.job.albumId, playerId: outcome.job.id, prompt: outcome.job.prompt });
+    }
+
+    // Classic keeps generated images in the host engine and streams only each player's dealt
+    // image during write rounds and each revealed image as the host scrolls during reveal.
+    for (const item of created) {
+      if (stale()) return;
+      const album = this.albums.find((a) => a.id === item.albumId);
+      if (!album) continue;
+      album.steps.push(
+        { kind: album.steps.length === 0 ? 'prompt' : 'description', playerId: item.playerId, text: item.prompt },
+        { kind: 'image', playerId: item.playerId, image: item.id },
+      );
+    }
+
+    await sleep(900);
+    if (stale()) return;
+    this.dealOrReveal();
+  }
+
+  private deliverHeldImage(playerId: string) {
+    const imgId = heldAlbumImage(this.albums, this.heldAlbums, playerId);
+    if (!imgId || !this.images[imgId]) return;
+    if (playerId === this.o.hostId) {
+      this.o.onImage(imgId, this.images[imgId]);
+      return;
+    }
+    void this.o.sendImage(imgId, this.images[imgId], playerId).catch(() => {
+      void this.o.sendImage(imgId, this.images[imgId], playerId).catch(() => {});
+    });
+  }
+
+  private dealOrReveal() {
+    const online = this.players.filter((p) => p.online).map((p) => p.id);
+    this.heldAlbums = {};
+
+    if (online.length < 2) {
+      this.albums.forEach((a) => (a.done = true));
+      this.startClassicReveal();
+      return;
+    }
+
+    const assigned = dealAlbums(this.albums, online);
+    if (assigned.size === 0) {
+      this.albums.forEach((a) => (a.done = true));
+      this.startClassicReveal();
+      return;
+    }
+
+    for (const [playerId, albumId] of assigned) {
+      this.heldAlbums[playerId] = albumId;
+      const album = this.albums.find((a) => a.id === albumId);
+      if (album && !album.touchedBy.includes(playerId)) album.touchedBy.push(playerId);
+      this.deliverHeldImage(playerId);
+    }
+
+    this.round++;
+    this.participants = online;
+    this.prompts = {};
+    this.drafts = {};
+    this.submitted = [];
+    this.genDone = 0;
+    this.genTotal = 0;
+    this.genError = '';
+    this.genErrorKind = '';
+    this.pregen.clear();
+    this.genResults.clear();
+    this.phase = 'write';
+    this.duration = WRITE_MS;
+    this.endsAt = Date.now() + this.duration;
+    this.setTimer(this.duration + WRITE_GRACE_MS, () => this.afterWrite());
+    this.emit();
+  }
+
+  private startClassicReveal() {
+    this.clearTimer();
+    this.heldAlbums = {};
+    this.gallery = [];
+    this.reveal = null;
+    this.lazyPushed.clear();
+    this.revealedImages.clear();
+    this.current = 0;
+    this.phase = 'reveal';
+    this.duration = 0;
+    this.endsAt = 0;
+    this.emit();
+  }
+
+  selectAlbum(index: number) {
+    if (this.mode !== 'classic' || this.phase !== 'reveal') return;
+    const completed = this.albums.filter((a) => a.steps.length > 0);
+    if (!Number.isInteger(index) || index < 0 || index >= completed.length || index === this.current) return;
+    this.current = index;
+    this.emit();
   }
 
   private startGuess(i: number) {
@@ -741,9 +1091,10 @@ export class HostEngine {
     this.clearTimer();
     this.revealTimerArmed = false;
     const g = this.gallery[this.current];
-    // A corrupt/restored checkpoint could leave the gallery empty; end the
-    // round instead of throwing inside the timer and stranding the game.
-    if (!g) { this.finishRound(); return; }
+    if (!g) {
+      this.finishRound();
+      return;
+    }
     const guessers = this.players.filter((p) => p.id !== g.owner && (this.guesses[p.id] || p.online));
     let fooled = 0;
     const list: RevealGuess[] = guessers.map((p) => {
@@ -759,17 +1110,22 @@ export class HostEngine {
       const p = this.players.find((x) => x.id === r.pid);
       if (p) p.score += r.points;
     });
-    // No points for auto-generated sabotage entries (the idle-player
-    // reward). Otherwise the documented rule stands: a drawing/sabotage
-    // nobody guesses correctly earns 100 — AFK guessers and genuinely
-    // stumped guessers are indistinguishable, so "no guesses at all" still
-    // counts as nobody guessing it.
-    let ownerPoints = this.mode === 'classic' ? fooled * 40 : list.some(g => g.correct) ? 0 : 100;
+    let ownerPoints = this.mode === 'classic' ? fooled * 40 : list.some((g) => g.correct) ? 0 : 100;
     if (g.auto) ownerPoints = 0;
     const owner = this.players.find((p) => p.id === g.owner);
     if (owner) owner.score += ownerPoints;
 
-    this.reveal = { imgId: g.id, ownerId: g.owner, prompt: g.prompt, guesses: list, ownerPoints, fooled, originalOwner: g.originalOwner, twist: g.twist, sketch: g.sketch };
+    this.reveal = {
+      imgId: g.id,
+      ownerId: g.owner,
+      prompt: g.prompt,
+      guesses: list,
+      ownerPoints,
+      fooled,
+      originalOwner: g.originalOwner,
+      twist: g.twist,
+      sketch: g.sketch,
+    };
     this.phase = 'reveal';
     this.duration = REVEAL_MS;
     this.endsAt = Date.now() + REVEAL_MS;
@@ -790,16 +1146,25 @@ export class HostEngine {
   private resolveVote() {
     if (this.phase !== 'vote') return;
     const counts: Record<string, number> = {};
-    Object.values(this.guesses).forEach(g => counts[g.target] = (counts[g.target] || 0) + 1);
+    Object.values(this.guesses).forEach((g) => (counts[g.target] = (counts[g.target] || 0) + 1));
     const max = Math.max(0, ...Object.values(counts));
-    const top = Object.keys(counts).filter(id => counts[id] === max);
+    const top = Object.keys(counts).filter((id) => counts[id] === max);
     const eliminated = top.length === 1 ? top[0] : null;
     const caught = eliminated === this.impostor;
-    // Nobody voting is not a successful deception: the impostor only earns
-    // the 300 when at least one vote was cast and still missed them.
     const anyVote = Object.keys(this.guesses).length > 0;
-    this.players.forEach(p => { if (this.participants.includes(p.id)) p.score += caught ? (p.id !== this.impostor ? 200 : 0) : (p.id === this.impostor && anyVote ? 300 : 0); });
-    this.impostorResult = { impostor: this.impostor, word: this.words[0], otherWord: this.words[1], caught, eliminated, votes: Object.fromEntries(Object.entries(this.guesses).map(([id, g]) => [id, g.target])) };
+    this.players.forEach((p) => {
+      if (this.participants.includes(p.id)) {
+        p.score += caught ? (p.id !== this.impostor ? 200 : 0) : p.id === this.impostor && anyVote ? 300 : 0;
+      }
+    });
+    this.impostorResult = {
+      impostor: this.impostor,
+      word: this.words[0],
+      otherWord: this.words[1],
+      caught,
+      eliminated,
+      votes: Object.fromEntries(Object.entries(this.guesses).map(([id, g]) => [id, g.target])),
+    };
     this.phase = 'reveal';
     this.duration = REVEAL_MS;
     this.endsAt = Date.now() + REVEAL_MS;
@@ -809,7 +1174,24 @@ export class HostEngine {
 
   private afterReveal() {
     if (this.phase !== 'reveal') return;
-    if (this.mode === 'impostor') { this.finishRound(); return; }
+    if (this.mode === 'classic') {
+      const completed = this.albums.filter((a) => a.steps.length > 0);
+      if (this.current + 1 < completed.length) {
+        this.current++;
+        this.emit();
+        return;
+      }
+      this.clearTimer();
+      this.phase = 'final';
+      this.endsAt = 0;
+      this.duration = 0;
+      this.emit();
+      return;
+    }
+    if (this.mode === 'impostor') {
+      this.finishRound();
+      return;
+    }
     if (this.current + 1 < this.gallery.length) this.startGuess(this.current + 1);
     else this.finishRound();
   }
@@ -818,9 +1200,7 @@ export class HostEngine {
     this.clearTimer();
     this.phase = 'scores';
     this.reveal = null;
-    this.roundDelta = Object.fromEntries(
-      this.players.map((p) => [p.id, p.score - (this.roundStartScores[p.id] ?? 0)]),
-    );
+    this.roundDelta = Object.fromEntries(this.players.map((p) => [p.id, p.score - (this.roundStartScores[p.id] ?? 0)]));
     this.duration = SCORES_MS;
     this.endsAt = Date.now() + SCORES_MS;
     this.setTimer(SCORES_MS, () => this.afterScores());
@@ -839,28 +1219,85 @@ export class HostEngine {
     }
   }
 
-  // A player who reconnects mid-game needs the current round's pictures again.
+  requestImage(requesterId: string, imgId: string) {
+    const data = this.images[imgId];
+    if (!data) return;
+    if (this.mode === 'classic') {
+      if (this.phase === 'write') {
+        if (heldAlbumImage(this.albums, this.heldAlbums, requesterId) !== imgId) return;
+        this.deliverHeldImage(requesterId);
+        return;
+      }
+      if (this.phase !== 'reveal' && this.phase !== 'final') return;
+      if (requesterId === this.o.hostId) {
+        this.revealedImages.add(imgId);
+        this.o.onImage(imgId, data);
+      } else if (!this.revealedImages.has(imgId)) {
+        return;
+      }
+      const now = Date.now();
+      if (now - (this.lazyPushed.get(imgId) ?? 0) < 2500) return;
+      this.lazyPushed.set(imgId, now);
+      void this.o.sendImage(imgId, data).catch(() => this.lazyPushed.delete(imgId));
+      return;
+    }
+    this.resendImage(imgId);
+  }
+
   resendImage(id: string) {
     const e = this.gallery.find((g) => g.id === id);
-    if (!e || !this.images[id]) return;
+    const data = this.images[id];
+    if (!data) return;
     void (async () => {
       try {
-        this.o.send({ t: 'mine', to: e.owner, id: e.id });
-        await this.o.sendImage(e.id, this.images[e.id]);
-      } catch { /* A failed resend is retried by the requester. */ }
+        if (e) this.o.send({ t: 'mine', to: e.owner, id: e.id });
+        await this.o.sendImage(id, data);
+      } catch {
+        // Re-requested by the receiver if a chunk drops.
+      }
     })();
   }
 
   private resendImages() {
-    if (this.resending || !this.gallery.length) return;
+    if (this.resending) return;
+    if (this.mode === 'classic') {
+      if (this.phase === 'write') {
+        for (const playerId of Object.keys(this.heldAlbums)) {
+          if (this.isOnline(playerId)) this.deliverHeldImage(playerId);
+        }
+        return;
+      }
+      if (this.phase !== 'reveal' || !this.revealedImages.size) return;
+      this.resending = true;
+      (async () => {
+        try {
+          for (const id of [...this.revealedImages]) {
+            if (!this.images[id]) continue;
+            try {
+              await this.o.sendImage(id, this.images[id]);
+            } catch {
+              // Continue resending remaining revealed images.
+            }
+          }
+        } finally {
+          this.resending = false;
+        }
+      })();
+      return;
+    }
+
+    if (!this.gallery.length) return;
     this.resending = true;
     (async () => {
       try {
         for (const e of this.gallery) {
+          if (!this.images[e.id]) continue;
           try {
             this.o.send({ t: 'mine', to: e.owner, id: e.id });
             await this.o.sendImage(e.id, this.images[e.id]);
-          } catch { /* One failed resend must not abort the rest. */ }
+          } catch {
+            // Continue resending remaining images.
+          }
         }
       } finally {
         this.resending = false;
