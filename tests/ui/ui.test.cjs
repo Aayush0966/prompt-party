@@ -12,7 +12,27 @@ const { SAMPLE_SKETCH: sketch } = require('../support/fakes.cjs');
 
 test('Home/lobby selectors and every new phase render meaningful controls and reveals', async () => {
   const render = (name, g) => renderToStaticMarkup(React.createElement(require(`../../components/${name}.tsx`).default, { g }));
-  const api = f => ({ view: { state: f.engine.snapshot(), deadline: Date.now() + f.engine.snapshot().endsIn }, privateRound: f.secret('p0'), images: {}, mine: [], meId: 'p0', isHost: true, configured: true, busy: false, error: '', setMode() {}, submitPrompt() {}, submitSketch() {}, submitSabotage() {}, submitGuess() {}, submitVote() {}, sendChat() {}, clearError() {}, skip() {} });
+  const api = f => ({ view: { state: f.engine.snapshot(), deadline: Date.now() + f.engine.snapshot().endsIn }, privateRound: f.secret('p0'), images: {}, mine: [], meId: 'p0', isHost: true, configured: true, busy: false, error: '', setMode() {}, submitPrompt() {}, sendDraft() {}, submitSketch() {}, submitSabotage() {}, submitGuess() {}, submitVote() {}, sendChat() {}, clearError() {}, skip() {} });
+  const c = fixture('classic');
+  try {
+    c.engine.start();
+    assert.ok(render('Write', api(c)).includes('Write your own starting prompt'));
+    c.ids.forEach((id) => c.engine.prompt(id, `origin ${id}`));
+    await c.advance(900);
+    assert.ok(render('Write', api(c)).includes('Describe what you see'));
+    c.ids.forEach((id) => c.engine.prompt(id, `desc r2 ${id}`));
+    await c.advance(900);
+    c.ids.forEach((id) => c.engine.prompt(id, `desc r3 ${id}`));
+    await c.advance(900);
+    const revealHtml = render('Reveal', api(c));
+    assert.ok(revealHtml.includes('The Chain Reveal'));
+    assert.ok(revealHtml.includes('Prompt'));
+    assert.ok(revealHtml.includes('Description'));
+    c.engine.skip();
+    const finalHtml = render('Final', api(c));
+    assert.ok(finalHtml.includes('What a chain!'));
+    assert.ok(!finalHtml.includes('points'));
+  } finally { c.restore(); }
   const f = fixture('sabotage');
   try {
     assert.ok(render('Home', api(f)).includes('Pick your party'));
@@ -70,6 +90,21 @@ test('Host refresh restores every timed phase, images and secrets without resett
         current.sabotage('p1', 'p2', 'made of cheese'); current.sabotage('p2', 'p0', 'underwater');
       }
       await f.advance(900);
+      if (mode === 'classic') {
+        assert.equal(current.snapshot().phase, 'write');
+        assert.equal(current.snapshot().round, 2);
+        await refresh();
+        assert.deepEqual(current.snapshot().heldAlbums, current.snapshot().heldAlbums);
+        f.ids.forEach((id) => current.prompt(id, `desc r2 ${id}`));
+        await f.advance(900);
+        f.ids.forEach((id) => current.prompt(id, `desc r3 ${id}`));
+        await f.advance(900);
+        assert.equal(current.snapshot().phase, 'reveal');
+        await refresh();
+        current.skip();
+        assert.equal(current.snapshot().phase, 'final');
+        continue;
+      }
       if (mode === 'impostor') {
         await refresh(); current.skip(); current.vote('p0', 'p1'); await refresh(); current.skip();
       } else {
@@ -297,6 +332,12 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
       assert.ok(html.includes('Quit to menu'), `${phase} has an exit`);
       assert.ok(html.includes('Leaving closes the room for everyone.'));
     }
+    g.view.state = { ...f.engine.snapshot(), phase: 'generating', genError: 'No local GPU worker is connected to the relay.' };
+    const errHtml = renderToStaticMarkup(React.createElement(module.exports.default));
+    assert.ok(errHtml.includes('Local model unavailable'));
+    assert.ok(errHtml.includes('No local GPU worker is connected to the relay.'));
+    assert.ok(errHtml.includes('Retry with local model'));
+    assert.ok(!errHtml.includes('demo art'));
     g = { ...g, view: null, inviteCode: 'ABCD' };
     const html = renderToStaticMarkup(React.createElement(module.exports.default));
     assert.ok(html.includes('Join room ABCD')); assert.ok(html.includes('Your nickname'));

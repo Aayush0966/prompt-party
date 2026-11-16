@@ -1,7 +1,5 @@
 // No Cloudflare imports, so the relay rules run under plain Node tests.
-import { JOB_TIMEOUT_MS, ROOM_LIMIT } from './config';
 import { fail } from './errors';
-import { SlidingWindowLimiter } from './rate-limit';
 import { parseJob, roomCodeOf, type JobRequest } from './validate';
 import { WorkerPool, type Worker } from './workers';
 import type { Clock, GenerateOutcome, StatusOutcome, WorkerSink } from './types';
@@ -9,7 +7,6 @@ import type { Clock, GenerateOutcome, StatusOutcome, WorkerSink } from './types'
 interface Pending {
   workerId: string;
   resolve(outcome: GenerateOutcome): void;
-  timer: unknown;
 }
 
 interface WorkerMessage {
@@ -29,7 +26,6 @@ function parseMessage(raw: string): WorkerMessage | null {
 
 export class RelayCore {
   private readonly pool: WorkerPool;
-  private readonly limiter: SlidingWindowLimiter;
   private readonly pending = new Map<string, Pending>();
   private seq = 0;
 
@@ -38,7 +34,6 @@ export class RelayCore {
     private readonly clock: Clock,
   ) {
     this.pool = new WorkerPool(clock);
-    this.limiter = new SlidingWindowLimiter(ROOM_LIMIT.max, ROOM_LIMIT.windowMs, clock);
   }
 
   checkRoom(code: unknown): boolean {
@@ -75,7 +70,7 @@ export class RelayCore {
   }
 
   // Every job the socket still held fails now, so the caller can retry elsewhere
-  // without waiting for the full job timeout.
+  // immediately instead of hanging.
   disconnect(id: string): void {
     const worker = this.pool.remove(id);
     if (!worker) return;
@@ -92,7 +87,6 @@ export class RelayCore {
     if (!this.checkRoom(roomCodeOf(input))) return fail('bad-room-code');
     const job = parseJob(input);
     if (!job) return fail('bad-request');
-    if (!this.limiter.take()) return fail('rate-limited');
     this.sweep();
     const worker = this.pool.pick();
     if (!worker) return fail('no-worker');
@@ -102,8 +96,7 @@ export class RelayCore {
   private dispatch(worker: Worker, job: JobRequest): Promise<GenerateOutcome> {
     const jobId = `j${++this.seq}`;
     return new Promise<GenerateOutcome>((resolve) => {
-      const timer = this.clock.setTimeout(() => this.settle(jobId, fail('worker-failed')), JOB_TIMEOUT_MS);
-      this.pending.set(jobId, { workerId: worker.id, resolve, timer });
+      this.pending.set(jobId, { workerId: worker.id, resolve });
       worker.jobs.add(jobId);
       this.send(worker, { type: 'job', jobId, ...job });
     });
@@ -132,7 +125,6 @@ export class RelayCore {
     const job = this.pending.get(jobId);
     if (!job) return;
     this.pending.delete(jobId);
-    this.clock.clearTimeout(job.timer);
     this.pool.get(job.workerId)?.jobs.delete(jobId);
     job.resolve(outcome);
   }

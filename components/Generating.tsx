@@ -33,10 +33,10 @@ export default function Generating({ g }: { g: GameApi }) {
             />
           ))}
         </div>
-        <span className="absolute inset-0 flex items-center justify-center text-6xl">🎨</span>
+        <span className="absolute inset-0 flex items-center justify-center text-6xl">{s.genError ? '⚠️' : '🎨'}</span>
       </div>
 
-      <h1 className="font-display text-5xl leading-none">The AI is painting</h1>
+      <h1 className="font-display text-5xl leading-none">{s.genError ? 'Local model unavailable' : 'The AI is painting'}</h1>
 
       <div className="w-full">
         <div
@@ -51,9 +51,11 @@ export default function Generating({ g }: { g: GameApi }) {
         <p className="mt-3 text-lg font-extrabold">
           {s.genDone} of {s.genTotal} done
         </p>
-        <p key={line} className="mt-1 animate-rise text-base font-semibold">
-          {LINES[line]}
-        </p>
+        {!s.genError && (
+          <p key={line} className="mt-1 animate-rise text-base font-semibold">
+            {LINES[line]}
+          </p>
+        )}
       </div>
 
       <ul className="flex flex-wrap justify-center gap-3" aria-hidden>
@@ -64,18 +66,18 @@ export default function Generating({ g }: { g: GameApi }) {
         ))}
       </ul>
 
-      {s.demo && (
-        <p className="chunk max-w-sm rounded-2xl px-4 py-3 text-sm font-bold shadow-chunk-sm">
-          Using demo art for this round.
-        </p>
-      )}
-
-      {/* Host skip: the engine falls back to demo art for the rest of the
-          round instead of leaving the game wedged in generation. */}
-      {g.isHost && (
-        <Button small tone="white" onClick={g.skip}>
-          Skip / use demo art
-        </Button>
+      {s.genError && (
+        <div className="chunk flex max-w-md flex-col gap-3 border-tomato bg-white p-4 text-left shadow-chunk-sm" role="alert">
+          <p className="text-sm font-extrabold uppercase tracking-wider text-tomato">Image generation failed</p>
+          <p className="text-sm font-bold">{s.genError}</p>
+          {g.isHost ? (
+            <Button small tone="sun" onClick={g.retryGeneration}>
+              Retry with local model
+            </Button>
+          ) : (
+            <p className="text-xs font-bold text-ink/70">Waiting for the host to retry…</p>
+          )}
+        </div>
       )}
     </div>
   );

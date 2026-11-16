@@ -9,7 +9,6 @@ import { chunkString, shrinkImage } from './image';
 import { randomCode, sleep, waitFor } from './util';
 import type { GameMode, GameState, PrivateRound } from './types';
 
-const SKETCH_MAX = 90000;
 const IMG_BUFFER_TTL_MS = 10000;
 
 export interface View {
@@ -40,9 +39,11 @@ export interface GameApi {
   createRoom: (name: string, mode?: GameMode) => Promise<void>;
   joinRoom: (code: string, name: string) => Promise<void>;
   submitPrompt: (text: string) => void;
+  sendDraft: (text: string) => void;
   submitGuess: (imgId: string, target: string) => void;
   startGame: () => void;
   skip: () => void;
+  retryGeneration: () => void;
   playAgain: () => void;
   leave: () => Promise<void>;
   clearError: () => void;
@@ -126,7 +127,7 @@ export function useGame(): GameApi {
     // Validate chunk fields: a malformed {t:'img', n:1000000} used to create
     // a never-completing buffer, and a resend with a different n never
     // completed because b.n was never updated.
-    if (typeof m.id !== 'string' || !Number.isInteger(m.n) || m.n < 1 || m.n > 64 || !Number.isInteger(m.i) || m.i < 0 || m.i >= m.n || typeof m.data !== 'string') return;
+    if (typeof m.id !== 'string' || !Number.isInteger(m.n) || m.n < 1 || !Number.isInteger(m.i) || m.i < 0 || m.i >= m.n || typeof m.data !== 'string') return;
     let b = bufs.current[m.id];
     if (!b || b.n !== m.n) {
       b = bufs.current[m.id] = { n: m.n, parts: [], got: 0 };
@@ -162,9 +163,10 @@ export function useGame(): GameApi {
     else if (m.t === 'state-request') eng.snapshot && chRef.current?.send({ type: 'broadcast', event: 'msg', payload: { t: 'state', state: eng.snapshot() } });
     else if (m.t === 'img-request') eng.resendImage(m.id);
     else if (m.t === 'prompt') eng.prompt(m.id, m.text);
+    else if (m.t === 'draft') eng.draft(m.id, m.text, m.round);
     else if (m.t === 'sketch') eng.sketch(m.id, m.image);
     else if (m.t === 'sketch-chunk') {
-      if (typeof m.sketchId !== 'string' || !Number.isInteger(m.n) || m.n < 1 || m.n > 64 || !Number.isInteger(m.i) || m.i < 0 || m.i >= m.n || typeof m.data !== 'string') return;
+      if (typeof m.sketchId !== 'string' || !Number.isInteger(m.n) || m.n < 1 || !Number.isInteger(m.i) || m.i < 0 || m.i >= m.n || typeof m.data !== 'string') return;
       const b = (sketchBufs.current[m.sketchId] = sketchBufs.current[m.sketchId] || { n: m.n, parts: [], got: 0 });
       if (b.n !== m.n) { b.n = m.n; b.parts = []; b.got = 0; }
       if (b.parts[m.i] === undefined) { b.parts[m.i] = m.data; b.got++; }
@@ -427,6 +429,12 @@ export function useGame(): GameApi {
   );
 
   const submitPrompt = useCallback((text: string) => sendToHost({ t: 'prompt', id: idRef.current, text }), [sendToHost]);
+  const sendDraft = useCallback(
+    (text: string) => {
+      if (view?.state.round) sendToHost({ t: 'draft', id: idRef.current, text, round: view.state.round });
+    },
+    [sendToHost, view?.state.round],
+  );
   const submitGuess = useCallback(
     (imgId: string, target: string) => {
       // Client-side tap time: the host scores the speed bonus from when the
@@ -438,6 +446,7 @@ export function useGame(): GameApi {
   );
   const startGame = useCallback(() => engineRef.current?.start(), []);
   const skip = useCallback(() => engineRef.current?.skip(), []);
+  const retryGeneration = useCallback(() => engineRef.current?.retryGeneration(), []);
   const playAgain = useCallback(() => {
     // Clear saved drafts: draft keys are per game, and a stale draft from
     // game 1 used to restore into game 2 (e.g. locking a player out of
@@ -593,7 +602,6 @@ export function useGame(): GameApi {
       void (async () => {
         const shrunk = await shrinkImage(image);
         if (!shrunk) { setError('That sketch could not be read. Try drawing again.'); return; }
-        if (shrunk.length > SKETCH_MAX) { setError('That sketch is too big to send. Try a simpler drawing.'); return; }
         const parts = chunkString(shrunk);
         const sketchId = `${idRef.current}-${round}`;
         for (let i = 0; i < parts.length; i++) {
@@ -617,9 +625,11 @@ export function useGame(): GameApi {
     createRoom,
     joinRoom,
     submitPrompt,
+    sendDraft,
     submitGuess,
     startGame,
     skip,
+    retryGeneration,
     playAgain,
     leave,
     clearError: () => setError(''),

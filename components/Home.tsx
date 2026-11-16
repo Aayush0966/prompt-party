@@ -20,7 +20,7 @@ export default function Home({ g }: { g: GameApi }) {
   const nameOk = name.trim().length > 0;
   const codeOk = /^[A-Z]{4}$/.test(code);
   const remember = () => localStorage.setItem('pp_name', name.trim());
-  const steps = mode === 'classic' ? ['Write a prompt', 'The AI draws it', 'Guess who wrote it'] : mode === 'draw' ? ['Draw badly', 'AI remakes it', 'Guess the subject'] : mode === 'sabotage' ? ['Write a prompt', 'Add a secret twist', 'Find the saboteur'] : ['Get a secret word', 'Make AI art', 'Find the impostor'];
+  const steps = mode === 'classic' ? ['Write your own prompt', 'Describe the image you get', 'Watch the chain reveal'] : mode === 'draw' ? ['Draw a doodle', 'AI makes it realistic', 'Guess the subject'] : mode === 'sabotage' ? ['Write a prompt', 'Add a secret twist', 'Find the saboteur'] : ['Get a secret word', 'Make AI art', 'Find the impostor'];
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center gap-6 px-4 py-8 sm:px-8 sm:py-10">

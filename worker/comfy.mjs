@@ -12,7 +12,6 @@ const VAE = 'flux2-vae.safetensors';
 const STEPS = 4;
 const CFG = 1.0;
 export const OUTPUT_NODE = '13';
-const RUN_TIMEOUT_MS = 180_000;
 const CLIENT_ID = 'prompt-party-worker';
 
 // ---------- graphs (ComfyUI API format) ----------
@@ -153,9 +152,7 @@ export class ComfyClient {
     if (!res.ok) throw new Error(`ComfyUI rejected the workflow: ${JSON.stringify(json.node_errors ?? json).slice(0, 300)}`);
 
     const id = json.prompt_id;
-    const deadline = Date.now() + RUN_TIMEOUT_MS;
     for (;;) {
-      if (Date.now() > deadline) throw new Error('ComfyUI took too long');
       await sleep(400);
       const history = await (await fetch(`${this.base}/history/${id}`)).json();
       const entry = history[id];

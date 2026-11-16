@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { GameApi } from '@/lib/useGame';
+import { MIN_PLAYERS_BY_MODE } from '@/lib/modes';
 import { clearDraftsForRoom, bumpGameEpoch } from '@/lib/useRoomDraft';
 import ModeSelect from './ModeSelect';
 import GpuStatus from './GpuStatus';
@@ -15,7 +16,8 @@ export default function Lobby({ g }: { g: GameApi }) {
   const [copied, setCopied] = useState(false);
   const host = s.players.find((p) => p.id === s.hostId);
   const onlineCount = s.players.filter((p) => p.online).length;
-  const enough = onlineCount >= 2;
+  const minPlayers = MIN_PLAYERS_BY_MODE[s.mode];
+  const enough = onlineCount >= minPlayers;
 
   // Entering the lobby means a fresh game (or a first join): drop any drafts
   // left over from a previous game in this room code and start a new epoch,
@@ -92,7 +94,7 @@ export default function Lobby({ g }: { g: GameApi }) {
 
         {g.isHost ? (
           <Button tone="mint" disabled={!enough} onClick={g.startGame} className="w-full max-w-sm">
-            {enough ? 'Start the game' : 'Waiting for a 2nd player'}
+            {enough ? 'Start the game' : `Waiting for ${minPlayers - onlineCount} more player${minPlayers - onlineCount === 1 ? '' : 's'}`}
           </Button>
         ) : (
           <div className="chunk flex w-full max-w-sm items-center justify-center gap-3 px-5 py-4 text-lg font-extrabold">

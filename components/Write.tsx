@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { heldAlbumImage } from '@/lib/albums';
 import { useRoomDraft } from '@/lib/useRoomDraft';
 import type { GameApi } from '@/lib/useGame';
 import { Avatar, Button, RoundPips, TimerRing, useNow } from './ui';
@@ -12,14 +13,24 @@ export default function Write({ g }: { g: GameApi }) {
   const [locked, setLocked] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const [wordMissing, setWordMissing] = useState(false);
+  const [imgError, setImgError] = useState(false);
   const sent = useRef(false);
   const now = useNow();
+
   const done = locked || s.submitted.includes(g.meId);
   const hasWord = s.mode === 'impostor' ? g.privateRound?.round === s.round && !!g.privateRound.word : true;
+  const heldImageId = s.mode === 'classic' ? heldAlbumImage(s.albums, s.heldAlbums, g.meId) : null;
+  const holdingAlbum = s.mode !== 'classic' || !s.heldAlbums || Boolean(s.heldAlbums[g.meId]);
+  const isDescribe = s.mode === 'classic' && Boolean(heldImageId);
+  const heldImage = heldImageId ? g.images[heldImageId] : undefined;
+
+  useEffect(() => {
+    setImgError(false);
+  }, [heldImageId]);
 
   const submit = () => {
     const t = text.trim();
-    if (!t || sent.current) return;
+    if (!t || sent.current || !holdingAlbum) return;
     sent.current = true;
     setLocked(true);
     g.submitPrompt(t);
@@ -29,13 +40,16 @@ export default function Write({ g }: { g: GameApi }) {
     if (now < deadline) return;
     setTimedOut(true);
     if (text.trim()) submit();
-    // Runs on the timer tick once the deadline passes; submit() is guarded
-    // by sent.current so a blank prompt is never sent.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [now, deadline, text]);
 
-  // Impostor: if the secret word never arrives, say so instead of spinning
-  // on "Receiving your word…" forever.
+  const sendDraft = g.sendDraft;
+  useEffect(() => {
+    if (done || timedOut || !holdingAlbum || !sendDraft) return;
+    const t = setTimeout(() => sendDraft(text), 400);
+    return () => clearTimeout(t);
+  }, [text, done, timedOut, holdingAlbum, sendDraft]);
+
   useEffect(() => {
     if (s.mode !== 'impostor' || hasWord) {
       setWordMissing(false);
@@ -45,6 +59,28 @@ export default function Write({ g }: { g: GameApi }) {
     return () => clearTimeout(t);
   }, [s.mode, hasWord]);
 
+  const cardSubtitle =
+    s.mode === 'impostor'
+      ? 'Keep your word secret. One player has a different word.'
+      : isDescribe
+        ? `Round ${s.round} · Describe what you see`
+        : s.mode === 'classic'
+          ? 'Round 1 · Start your album'
+          : 'This round’s challenge';
+
+  const cardTitle =
+    s.mode === 'impostor'
+      ? hasWord
+        ? `Your secret word: ${g.privateRound!.word}`
+        : wordMissing
+          ? 'Your word didn’t arrive — ask the host to restart the round'
+          : 'Receiving your word…'
+      : isDescribe
+        ? 'Describe what you see'
+        : s.mode === 'classic'
+          ? 'Write your own starting prompt'
+          : s.challenge;
+
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-4 px-4 py-4">
       <header className="flex items-center justify-between">
@@ -53,8 +89,8 @@ export default function Write({ g }: { g: GameApi }) {
       </header>
 
       <section className="chunk -rotate-1 p-5 sm:p-7">
-        <p className="text-base font-bold text-ink/70">{s.mode === 'impostor' ? 'Keep your word secret. One player has a different word.' : 'This round’s challenge'}</p>
-        <h1 className="font-display text-[clamp(2rem,7.5vw,3.4rem)] leading-[1.05]">{s.mode === 'impostor' ? (hasWord ? `Your secret word: ${g.privateRound!.word}` : wordMissing ? 'Your word didn’t arrive — ask the host to restart the round' : 'Receiving your word…') : s.challenge}</h1>
+        <p className="text-base font-bold text-ink/70">{cardSubtitle}</p>
+        <h1 className="font-display text-[clamp(2rem,7.5vw,3.4rem)] leading-[1.05]">{cardTitle}</h1>
         {s.mode === 'impostor' && wordMissing && !hasWord && (
           <Button small tone="white" className="mt-3" onClick={g.requestRoundDetails}>
             Try again
@@ -62,33 +98,70 @@ export default function Write({ g }: { g: GameApi }) {
         )}
       </section>
 
-      <section className="flex flex-col gap-3">
-        <label htmlFor="prompt" className="text-lg font-extrabold">
-          Write the prompt the AI will draw
-        </label>
-        <textarea
-          id="prompt"
-          className="field min-h-[130px] resize-none"
-          rows={4}
-          maxLength={200}
-          readOnly={done}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder={s.mode === 'impostor' ? "Describe your word without naming it…" : "A dragon mansion with a lava moat and a tiny mailbox"}
-        />
-        <div className="flex items-start justify-between gap-3 text-sm font-bold">
-          <span>{s.mode === 'impostor' ? 'Show your word through the image. Discuss the odd image out afterward.' : s.mode === 'sabotage' ? 'A friend will secretly add a cursed twist to your prompt.' : 'Your writing style is a clue. Friends will try to guess who wrote it.'}</span>
-          <span className="tabular-nums">{text.length}/200</span>
+      {isDescribe && (
+        <div className="chunk mx-auto w-[min(100%,36dvh)] rotate-1 p-2">
+          {heldImage && !imgError ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={heldImage}
+              alt="Picture to describe"
+              onError={() => setImgError(true)}
+              className="aspect-square w-full rounded-2xl border-[3px] border-ink object-cover"
+            />
+          ) : (
+            <div className="skeleton flex aspect-square w-full animate-shimmer items-center justify-center rounded-2xl border-[3px] border-ink text-center text-base font-bold">
+              Picture arriving...
+            </div>
+          )}
         </div>
-        <Button tone="mint" disabled={!text.trim() || done || timedOut} onClick={submit} className="w-full">
-          {done ? 'Locked in' : timedOut ? 'Time’s up — moving on…' : 'Lock it in'}
-        </Button>
-        {timedOut && !done && (
-          <p role="status" className="chunk p-3 text-center font-bold">
-            Time’s up — moving on…
-          </p>
-        )}
-      </section>
+      )}
+
+      {holdingAlbum ? (
+        <section className="flex flex-col gap-3">
+          <label htmlFor="prompt" className="text-lg font-extrabold">
+            {isDescribe ? 'Describe this picture for the next player' : 'Write the prompt the AI will draw'}
+          </label>
+          <textarea
+            id="prompt"
+            className="field min-h-[130px] resize-none"
+            rows={4}
+            readOnly={done}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={
+              s.mode === 'impostor'
+                ? 'Describe your word without naming it…'
+                : isDescribe
+                  ? 'Describe everything happening in this image…'
+                  : 'A dragon mansion with a lava moat and a tiny mailbox'
+            }
+          />
+          <div className="flex items-start justify-between gap-3 text-sm font-bold">
+            <span>
+              {s.mode === 'impostor'
+                ? 'Show your word through the image. Discuss the odd image out afterward.'
+                : s.mode === 'sabotage'
+                  ? 'A friend will secretly add a cursed twist to your prompt.'
+                  : isDescribe
+                    ? 'The AI will generate the next picture from your description.'
+                    : 'A friend will see only the picture and try to describe it.'}
+            </span>
+            <span className="tabular-nums">{text.length}</span>
+          </div>
+          <Button tone="mint" disabled={!text.trim() || done || timedOut} onClick={submit} className="w-full">
+            {done ? 'Locked in' : timedOut ? 'Time’s up — moving on…' : 'Lock it in'}
+          </Button>
+          {timedOut && !done && (
+            <p role="status" className="chunk p-3 text-center font-bold">
+              Time’s up — moving on…
+            </p>
+          )}
+        </section>
+      ) : (
+        <p className="chunk p-5 text-center font-bold" role="status">
+          Waiting for the next round…
+        </p>
+      )}
 
       <ul className="mt-auto flex flex-wrap justify-center gap-4 pt-2" aria-label="Who has locked in">
         {s.players.map((p) => {

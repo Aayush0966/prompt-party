@@ -1,7 +1,6 @@
 import { OUTPUT_NODE } from './graphs.mjs';
 
 const CLIENT_ID = 'prompt-party-worker';
-const RUN_TIMEOUT_MS = 180_000;
 const POLL_MS = 400;
 const READY_POLL_MS = 2_000;
 
@@ -53,9 +52,7 @@ export class ComfyClient {
   }
 
   async waitForImage(promptId) {
-    const deadline = Date.now() + RUN_TIMEOUT_MS;
     for (;;) {
-      if (Date.now() > deadline) throw new Error('ComfyUI took too long');
       await sleep(POLL_MS);
       const history = await (await fetch(`${this.base}/history/${promptId}`)).json();
       const entry = history[promptId];

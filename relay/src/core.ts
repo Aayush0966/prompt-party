@@ -1,14 +1,9 @@
 // Pure relay logic: no Cloudflare imports, so tests/game.cjs can exercise it directly.
 // The Durable Object in index.ts only wires sockets and HTTP to this class.
 
-export const JOB_TIMEOUT_MS = 45_000;
 export const WORKER_STALE_MS = 35_000;
-export const ROOM_LIMIT_MAX = 40;
-export const ROOM_LIMIT_WINDOW_MS = 60_000;
-export const MAX_PROMPT_CHARS = 300;
-export const MAX_IMAGE_CHARS = 90_000;
 
-export type RelayError = 'bad-room-code' | 'bad-request' | 'rate-limited' | 'no-worker' | 'worker-failed';
+export type RelayError = 'bad-room-code' | 'bad-request' | 'no-worker' | 'worker-failed';
 
 export type Failure = { ok: false; status: number; error: RelayError };
 export type GenerateResult = { ok: true; image: string } | Failure;
@@ -34,13 +29,11 @@ interface Worker {
 interface Pending {
   workerId: string;
   resolve(result: GenerateResult): void;
-  timer: unknown;
 }
 
 const STATUS: Record<RelayError, number> = {
   'bad-room-code': 403,
   'bad-request': 400,
-  'rate-limited': 429,
   'no-worker': 503,
   'worker-failed': 503,
 };
@@ -50,15 +43,15 @@ function fail(error: RelayError): Failure {
 }
 
 function validDimension(n: unknown): boolean {
-  return Number.isInteger(n) && (n as number) >= 256 && (n as number) <= 1024 && (n as number) % 16 === 0;
+  return Number.isInteger(n) && (n as number) >= 64 && (n as number) <= 2048 && (n as number) % 16 === 0;
 }
 
 function validJob(input: any): boolean {
   if (typeof input?.prompt !== 'string') return false;
   const prompt = input.prompt.trim();
-  if (!prompt || prompt.length > MAX_PROMPT_CHARS) return false;
+  if (!prompt) return false;
   if (input.mode !== 'text' && input.mode !== 'sketch') return false;
-  if (input.mode === 'sketch' && (typeof input.image !== 'string' || !input.image || input.image.length > MAX_IMAGE_CHARS)) return false;
+  if (input.mode === 'sketch' && (typeof input.image !== 'string' || !input.image)) return false;
   if (!validDimension(input.width) || !validDimension(input.height)) return false;
   return Number.isSafeInteger(input.seed) && input.seed >= 0;
 }
@@ -68,8 +61,6 @@ export class RelayCore {
   private pending = new Map<string, Pending>();
   private cursor = 0;
   private seq = 0;
-  // One room code per relay, so this window is effectively per room code.
-  private hits: number[] = [];
 
   constructor(private readonly roomCode: string, private readonly clock: Clock) {}
 
@@ -119,11 +110,10 @@ export class RelayCore {
     return { ok: true, online: this.live().length };
   }
 
-  /** Forwards one image job to the least busy live worker. Resolves when the worker answers or the job fails. */
+  /** Forwards one image job to the least busy live worker. Resolves when the worker answers or the worker disconnects. */
   generate(input: any): Promise<GenerateResult> {
     if (!this.checkRoom(input?.roomCode)) return Promise.resolve(fail('bad-room-code'));
     if (!validJob(input)) return Promise.resolve(fail('bad-request'));
-    if (!this.allow()) return Promise.resolve(fail('rate-limited'));
     const worker = this.pick();
     if (!worker) return Promise.resolve(fail('no-worker'));
 
@@ -140,8 +130,7 @@ export class RelayCore {
     if (input.mode === 'sketch') message.image = input.image;
 
     return new Promise<GenerateResult>((resolve) => {
-      const timer = this.clock.setTimeout(() => this.settle(jobId, fail('worker-failed')), JOB_TIMEOUT_MS);
-      this.pending.set(jobId, { workerId: worker.id, resolve, timer });
+      this.pending.set(jobId, { workerId: worker.id, resolve });
       worker.jobs.add(jobId);
       worker.sink.send(JSON.stringify(message));
     });
@@ -151,7 +140,6 @@ export class RelayCore {
     const job = this.pending.get(jobId);
     if (!job) return;
     this.pending.delete(jobId);
-    this.clock.clearTimeout(job.timer);
     this.workers.get(job.workerId)?.jobs.delete(jobId);
     job.resolve(result);
   }
@@ -178,13 +166,5 @@ export class RelayCore {
       if (!best || candidate.jobs.size < best.jobs.size) best = candidate;
     }
     return best;
-  }
-
-  private allow(): boolean {
-    const now = this.clock.now();
-    this.hits = this.hits.filter((t) => now - t < ROOM_LIMIT_WINDOW_MS);
-    if (this.hits.length >= ROOM_LIMIT_MAX) return false;
-    this.hits.push(now);
-    return true;
   }
 }

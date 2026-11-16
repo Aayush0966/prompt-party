@@ -5,39 +5,147 @@ const { fixture } = require('../support/engine-fixture.cjs');
 const { SAMPLE_SKETCH: sketch } = require('../support/fakes.cjs');
 const { SUBJECTS } = require('../../lib/modes.ts');
 
-test('Classic retains scoring, author exclusion, timers and three rounds', async () => {
-  const f = fixture();
+test('Classic runs as a Gartic Phone chain: 3 players produce 3 albums with prompt -> image -> description -> image', async () => {
+  const f = fixture('classic', 3);
   try {
     f.engine.start();
-    assert.equal(f.engine.snapshot().duration, 60000);
-    for (let round = 1; round <= 3; round++) {
-      f.ids.forEach(id => f.engine.prompt(id, `${id}'s dragon house`));
-      await f.advance(900);
-      assert.equal(f.engine.snapshot().phase, 'guess');
-      for (let i = 0; i < 3; i++) {
-        const s = f.engine.snapshot(), image = s.gallery[s.current], owner = f.owner(image);
-        f.engine.guess(owner, image, f.ids.find(id => id !== owner));
-        assert.equal(f.engine.snapshot().guessed.length, 0);
-        const others = f.ids.filter(id => id !== owner);
-        f.engine.guess(others[0], image, owner);
-        f.engine.guess(others[0], image, others[1]); // duplicate cannot change vote
-        f.engine.guess(others[1], image, others[0]);
-        await f.advance(700);
-        const r = f.engine.snapshot().reveal;
-        assert.equal(r.guesses.find(g => g.pid === others[0]).points, 150);
-        assert.equal(r.ownerPoints, 40);
-        assert.equal(r.fooled, 1);
-        f.engine.skip();
-      }
-      assert.equal(f.engine.snapshot().phase, 'scores');
-      assert.equal(Object.values(f.engine.snapshot().roundDelta).reduce((a,b) => a+b, 0), 570);
-      f.engine.skip();
+    let s = f.engine.snapshot();
+    assert.equal(s.phase, 'write');
+    assert.equal(s.round, 1);
+    assert.equal(s.totalRounds, 3);
+    assert.equal(s.challenge, '');
+    assert.equal(s.duration, 60000);
+    assert.equal(s.albums.length, 3);
+    f.ids.forEach((id) => {
+      const held = s.albums.find((a) => a.id === s.heldAlbums[id]);
+      assert.equal(held.originId, id, 'Round 1 starts on each player’s own album');
+    });
+
+    const seenByPlayer = Object.fromEntries(f.ids.map((id) => [id, new Set([s.heldAlbums[id]])]));
+    const phasesSeen = new Set([s.phase]);
+
+    // Round 1: prompts
+    f.ids.forEach((id) => f.engine.prompt(id, `origin prompt by ${id}`));
+    await f.advance(900);
+    s = f.engine.snapshot();
+    phasesSeen.add(s.phase);
+    assert.equal(s.phase, 'write');
+    assert.equal(s.round, 2);
+
+    // Nobody receives their own album first, and everyone holds a distinct album
+    assert.equal(new Set(Object.values(s.heldAlbums)).size, 3);
+    f.ids.forEach((id) => {
+      const albumId = s.heldAlbums[id];
+      const album = s.albums.find((a) => a.id === albumId);
+      assert.notEqual(album.originId, id, 'nobody receives their own album first');
+      assert.ok(!seenByPlayer[id].has(albumId), 'nobody touches the same album twice');
+      seenByPlayer[id].add(albumId);
+    });
+
+    // Round 2: descriptions
+    f.ids.forEach((id) => f.engine.prompt(id, `desc r2 by ${id}`));
+    await f.advance(900);
+    s = f.engine.snapshot();
+    phasesSeen.add(s.phase);
+    assert.equal(s.phase, 'write');
+    assert.equal(s.round, 3);
+    f.ids.forEach((id) => {
+      const albumId = s.heldAlbums[id];
+      assert.ok(!seenByPlayer[id].has(albumId), 'nobody touches the same album twice in round 3');
+      seenByPlayer[id].add(albumId);
+    });
+
+    // Round 3: descriptions -> reveal (no guess, no scores)
+    f.ids.forEach((id) => f.engine.prompt(id, `desc r3 by ${id}`));
+    await f.advance(900);
+    s = f.engine.snapshot();
+    phasesSeen.add(s.phase);
+    assert.equal(s.phase, 'reveal');
+    assert.ok(!phasesSeen.has('guess'));
+    assert.ok(!phasesSeen.has('scores'));
+    assert.ok(s.players.every((p) => p.score === 0), 'no points in classic');
+
+    assert.equal(s.albums.length, 3);
+    for (const album of s.albums) {
+      assert.equal(album.done, true);
+      assert.equal(new Set(album.touchedBy).size, 3);
+      assert.deepEqual(
+        album.steps.map((st) => st.kind),
+        ['prompt', 'image', 'description', 'image', 'description', 'image'],
+      );
+      assert.equal(album.steps[0].playerId, album.originId);
+      assert.equal(album.steps[0].text, `origin prompt by ${album.originId}`);
+      assert.ok(album.steps[1].image);
+      assert.equal(album.steps[2].playerId, album.steps[3].playerId);
+      assert.equal(album.steps[4].playerId, album.steps[5].playerId);
+      assert.equal(new Set([album.steps[0].playerId, album.steps[2].playerId, album.steps[4].playerId]).size, 3);
     }
+
+    // Reveal -> Final directly
+    f.engine.skip();
     assert.equal(f.engine.snapshot().phase, 'final');
-    f.engine.reset(); f.engine.setMode('sabotage');
+    f.engine.reset();
+    f.engine.setMode('sabotage');
     assert.equal(f.engine.snapshot().mode, 'sabotage');
-    assert.ok(f.engine.snapshot().players.every(p => p.score === 0));
-  } finally { f.restore(); }
+    assert.equal(f.engine.snapshot().albums.length, 0);
+  } finally {
+    f.restore();
+  }
+});
+
+test('Classic timeout submits draft if present, re-deals if empty, and re-deals offline player’s album', async () => {
+  const f = fixture('classic', 3);
+  try {
+    f.engine.start();
+    // Round 1: p0 locks in, p1 leaves a draft, p2 leaves nothing.
+    f.engine.prompt('p0', 'p0 rocket');
+    f.engine.draft('p1', 'p1 draft castle');
+    await f.advance(62500 + 900);
+
+    let s = f.engine.snapshot();
+    assert.equal(s.phase, 'write');
+    assert.equal(s.round, 2);
+    // Round 1 generated 2 images (p0 submitted + p1 draft); p2's album has no steps yet.
+    assert.equal(f.requests.length, 2);
+    assert.ok(f.requests.some((r) => r.prompt === 'p1 draft castle'));
+
+    // Find who holds p0's album in Round 2 (say holderA) and simulate no draft timeout for them.
+    const p0AlbumId = s.albums.find((a) => a.originId === 'p0').id;
+    const holderA = f.ids.find((id) => s.heldAlbums[id] === p0AlbumId);
+    assert.ok(holderA && holderA !== 'p0');
+    for (const id of f.ids) {
+      if (id !== holderA) f.engine.prompt(id, `r2 text by ${id}`);
+    }
+    await f.advance(62500 + 900);
+
+    s = f.engine.snapshot();
+    assert.equal(s.phase, 'write');
+    assert.equal(s.round, 3);
+    const p0Album = s.albums.find((a) => a.id === p0AlbumId);
+    assert.ok(p0Album.touchedBy.includes(holderA), 'timed-out player is marked as having touched the album');
+    const holderB = f.ids.find((id) => s.heldAlbums[id] === p0AlbumId);
+    assert.ok(holderB && holderB !== 'p0' && holderB !== holderA, 'album is dealt to a different eligible player');
+
+    // Offline player in a 4-player game has their pending album dealt cleanly without stalling.
+    f.restore();
+    const f4 = fixture('classic', 4);
+    try {
+      f4.engine.start();
+      f4.ids.forEach((id) => f4.engine.prompt(id, `start ${id}`));
+      await f4.advance(900);
+      f4.engine.leave('p3');
+      f4.ids.slice(0, 3).forEach((id) => f4.engine.prompt(id, `desc ${id}`));
+      await f4.advance(900);
+      const s4 = f4.engine.snapshot();
+      assert.equal(s4.phase, 'write');
+      assert.ok(!('p3' in s4.heldAlbums));
+      assert.equal(Object.keys(s4.heldAlbums).length, 3);
+    } finally {
+      f4.restore();
+    }
+  } finally {
+    f.restore();
+  }
 });
 
 test('Sabotage privately offers other prompts, preserves original and twist, rewards undetected sabotage', async () => {
@@ -166,7 +274,6 @@ test('Impostor needs three players, ties mean survival, and the impostor is re-d
 });
 
 test('Timeouts auto-complete submissions and reconnect replays private state', async () => {
-  // Classic, Sabotage and Impostor need 3 players to start; Draw works with 2.
   for (const mode of ['classic', 'sabotage', 'draw', 'impostor']) {
     const f = fixture(mode, mode === 'draw' ? 2 : 3);
     try {
@@ -179,7 +286,12 @@ test('Timeouts auto-complete submissions and reconnect replays private state', a
       await f.advance(mode === 'draw' ? 22500 : 62500);
       if (mode === 'sabotage') { assert.equal(f.engine.snapshot().phase, 'sabotage'); await f.advance(27500); }
       await f.advance(900);
-      assert.equal(f.engine.snapshot().phase, mode === 'impostor' ? 'discuss' : 'guess');
+      if (mode === 'classic') {
+        assert.equal(f.engine.snapshot().phase, 'write');
+        assert.equal(f.engine.snapshot().round, 2);
+      } else {
+        assert.equal(f.engine.snapshot().phase, mode === 'impostor' ? 'discuss' : 'guess');
+      }
     } finally { f.restore(); }
   }
 });
@@ -296,8 +408,8 @@ test('Reset starts a new game id so old drafts cannot leak across games', () => 
   } finally { f.restore(); }
 });
 
-test('Draw mode has many unique subjects, similar MCQ distractors, and a ruin prompt', async () => {
-  const { SUBJECTS, SUBJECT_GROUPS, RUIN_STYLES, similarSubjects } = require('../../lib/modes.ts');
+test('Draw mode has many unique subjects, similar MCQ distractors, and an enhance prompt unaware of the word', async () => {
+  const { SUBJECTS, SUBJECT_GROUPS, DRAW_ENHANCE_PROMPT, similarSubjects } = require('../../lib/modes.ts');
   assert.ok(SUBJECTS.length >= 80, `expected 80+ subjects, got ${SUBJECTS.length}`);
   assert.equal(new Set(SUBJECTS).size, SUBJECTS.length, 'subjects must be unique');
   for (const group of SUBJECT_GROUPS) {
@@ -315,14 +427,81 @@ test('Draw mode has many unique subjects, similar MCQ distractors, and a ruin pr
   const f = fixture('draw');
   try {
     f.engine.start();
+    const secrets = f.ids.map((id) => f.secret(id).word);
     f.ids.forEach((id) => f.engine.sketch(id, sketch));
     await f.advance(900);
     assert.ok(f.requests.length > 0);
-    assert.ok(f.requests.every((r) => /ruined/.test(r.prompt)), 'draw prompt must ask for a ruined version');
-    assert.ok(f.requests.every((r) => RUIN_STYLES.some((style) => r.prompt.includes(style))), 'draw prompt must carry a ruin style');
-    assert.ok(f.requests.every((r) => !SUBJECTS.includes(r.prompt)), 'draw prompt must not be the bare subject');
+    assert.ok(f.requests.every((r) => r.prompt === DRAW_ENHANCE_PROMPT), 'draw prompt must enhance realistically');
+    assert.ok(f.requests.every((r) => /realistic|photograph/i.test(r.prompt)), 'draw prompt must ask for realistic output');
+    assert.ok(f.requests.every((r) => !/ruined|spaghetti|cursed|jelly/i.test(r.prompt)), 'draw prompt must not ask to ruin');
+    assert.ok(f.requests.every((r) => secrets.every((word) => !r.prompt.toLowerCase().includes(word.toLowerCase()))), 'draw prompt must never reveal the secret word');
     const s = f.engine.snapshot();
     assert.equal(new Set(s.choices).size, 4);
+  } finally { f.restore(); }
+});
+
+test('Locking in starts silent background generation immediately in every mode without duplicating requests', async () => {
+  for (const mode of ['classic', 'draw', 'impostor', 'sabotage']) {
+    const f = fixture(mode);
+    try {
+      f.engine.start();
+      if (mode === 'draw') {
+        f.engine.sketch('p0', sketch);
+        assert.equal(f.requests.length, 1, 'draw pre-generates immediately on lock-in');
+        assert.equal(f.engine.snapshot().phase, 'write');
+        f.engine.sketch('p1', sketch);
+        f.engine.sketch('p2', sketch);
+      } else if (mode === 'sabotage') {
+        f.ids.forEach((id) => f.engine.prompt(id, `${id} dragon`));
+        assert.equal(f.requests.length, 0, 'sabotage waits until twist is locked in');
+        f.engine.sabotage('p0', 'p1', 'on fire');
+        assert.equal(f.requests.length, 1, 'sabotage pre-generates immediately when twist locks in');
+        assert.equal(f.engine.snapshot().phase, 'sabotage');
+        f.engine.sabotage('p1', 'p2', 'made of cheese');
+        f.engine.sabotage('p2', 'p0', 'in space');
+      } else {
+        f.engine.prompt('p0', 'a castle');
+        assert.equal(f.requests.length, 1, `${mode} pre-generates immediately on lock-in`);
+        assert.equal(f.engine.snapshot().phase, 'write');
+        f.engine.prompt('p1', 'a boat');
+        f.engine.prompt('p2', 'a cat');
+      }
+      await f.advance(900);
+      assert.equal(f.requests.length, 3, `${mode} reuses background jobs without duplicate fetches`);
+      assert.equal(f.engine.snapshot().phase, mode === 'classic' ? 'write' : mode === 'impostor' ? 'discuss' : 'guess');
+    } finally { f.restore(); }
+  }
+});
+
+test('Failed local model shows clear error instead of demo art and supports retryGeneration', async () => {
+  const f = fixture('classic');
+  let failOnce = true;
+  global.fetch = async (_url, init) => {
+    f.requests.push(JSON.parse(init.body));
+    if (failOnce) {
+      return { ok: false, status: 503, json: async () => ({ error: 'no-worker', message: 'No local GPU worker is connected to the relay.' }) };
+    }
+    return { ok: true, json: async () => ({ image: 'data:image/svg+xml,real-local' }) };
+  };
+  try {
+    f.engine.start();
+    f.ids.forEach((id) => f.engine.prompt(id, `${id} dragon`));
+    await f.advance(50);
+    const s = f.engine.snapshot();
+    assert.equal(s.phase, 'generating');
+    assert.equal(s.demo, false);
+    assert.equal(s.genError, 'No local GPU worker is connected to the relay.');
+    assert.equal(s.albums.every((a) => a.steps.length === 0), true);
+
+    failOnce = false;
+    f.engine.retryGeneration();
+    await f.advance(900);
+    const after = f.engine.snapshot();
+    assert.equal(after.phase, 'write');
+    assert.equal(after.round, 2);
+    assert.equal(after.genError, '');
+    assert.equal(after.demo, false);
+    assert.equal(after.albums.every((a) => a.steps.length === 2), true);
   } finally { f.restore(); }
 });
 

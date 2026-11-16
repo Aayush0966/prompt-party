@@ -2,7 +2,7 @@ require('../support/register.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { RelayCore } = require('../../relay/src/relay-core.ts');
-const { JOB_TIMEOUT_MS, ROOM_LIMIT, WORKER_STALE_MS } = require('../../relay/src/config.ts');
+const { WORKER_STALE_MS } = require('../../relay/src/config.ts');
 const { fakeClock, fakeSink } = require('../support/fakes.cjs');
 
 const jobsSent = (sink) => sink.messages.filter((m) => m.type === 'job');
@@ -50,46 +50,29 @@ test('Relay hands jobs to idle workers round-robin and returns their images', as
   assert.deepEqual(await third, { ok: true, image: 'img-3' });
 });
 
-test('Relay fails fast with no-worker, and fails a dropped or silent worker’s job with worker-failed', async () => {
+test('Relay fails fast with no-worker, and fails a dropped worker’s job immediately with worker-failed', async () => {
   const clock = fakeClock();
   const relay = new RelayCore('room-secret', clock);
   assert.deepEqual(await relay.generate(relayJob()), { ok: false, status: 503, error: 'no-worker' });
-  assert.equal(clock.pending(), 0, 'no worker means no timer is armed');
+  assert.equal(clock.pending(), 0);
 
   const dropped = fakeSink();
   relay.connect('room-secret', 'd', dropped);
   const lost = relay.generate(relayJob());
   relay.disconnect('d');
   assert.deepEqual(await lost, { ok: false, status: 503, error: 'worker-failed' });
-
-  const silent = fakeSink();
-  relay.connect('room-secret', 's', silent);
-  let settled = false;
-  const stuck = relay.generate(relayJob()).then((result) => { settled = true; return result; });
-  clock.advance(JOB_TIMEOUT_MS - 1);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(settled, false, 'still waiting just before the timeout');
-  clock.advance(1);
-  assert.deepEqual(await stuck, { ok: false, status: 503, error: 'worker-failed' });
 });
 
-test('Relay rate-limits each room and drops workers that stop heartbeating', async () => {
+test('Relay has no artificial room rate limit or prompt/image size caps, and drops silent workers', async () => {
   const clock = fakeClock();
   const relay = new RelayCore('room-secret', clock);
   const sink = fakeSink();
   relay.connect('room-secret', 'w', sink);
-  for (let i = 0; i < ROOM_LIMIT.max; i++) {
-    const pending = relay.generate(relayJob({ prompt: `p${i}` }));
+  for (let i = 0; i < 60; i++) {
+    const pending = relay.generate(relayJob({ prompt: `${'p'.repeat(500)}-${i}` }));
     relay.receive('w', JSON.stringify({ type: 'result', jobId: jobsSent(sink).at(-1).jobId, image: `img${i}` }));
     assert.deepEqual(await pending, { ok: true, image: `img${i}` });
   }
-  assert.deepEqual(await relay.generate(relayJob()), { ok: false, status: 429, error: 'rate-limited' });
-
-  clock.advance(ROOM_LIMIT.windowMs);
-  relay.receive('w', JSON.stringify({ type: 'ping' }));
-  const again = relay.generate(relayJob({ prompt: 'after the window' }));
-  relay.receive('w', JSON.stringify({ type: 'result', jobId: jobsSent(sink).at(-1).jobId, image: 'late' }));
-  assert.deepEqual(await again, { ok: true, image: 'late' });
 
   const quiet = fakeSink();
   relay.connect('room-secret', 'q', quiet);
