@@ -1,5 +1,5 @@
 import type { GameMode, GameState, Phase, Player, PrivateRound, RevealData, RevealGuess } from './types';
-import { SUBJECTS, TWISTS, WORD_PAIRS } from './modes';
+import { RUIN_STYLES, SUBJECTS, TWISTS, WORD_PAIRS, similarSubjects } from './modes';
 import { pickChallenges } from './challenges';
 import { demoImage, demoSketch } from './demo';
 import { shrinkImage } from './image';
@@ -658,7 +658,7 @@ export class HostEngine {
       const results = await Promise.all(
         jobs.map(async (j) => {
           try {
-            const { data, demo } = await this.makeImage(j.twist ? `${j.prompt}, ${j.twist}` : j.subject ? 'Turn this rough sketch into a colorful finished illustration. Preserve its shapes and composition. No text or labels.' : j.prompt, j.sketch);
+            const { data, demo } = await this.makeImage(j.twist ? `${j.prompt}, ${j.twist}` : j.subject ? `Redraw this rough sketch as a hilariously ruined, cursed version: ${shuffle(RUIN_STYLES)[0]}. Keep it barely recognizable, messy and wrong on purpose. No text or labels.` : j.prompt, j.sketch);
             if (demo) this.demo = true;
             this.genDone++;
             this.emit();
@@ -725,7 +725,7 @@ export class HostEngine {
     this.phase = 'guess';
     this.revealTimerArmed = false;
     this.current = i;
-    this.choices = this.mode === 'draw' ? shuffle([this.gallery[i].subject!, ...shuffle(SUBJECTS.filter(s => s !== this.gallery[i].subject)).slice(0, 3)]) : [];
+    this.choices = this.mode === 'draw' ? shuffle([this.gallery[i].subject!, ...similarSubjects(this.gallery[i].subject!, 3)]) : [];
     this.guesses = {};
     this.reveal = null;
     this.guessStart = Date.now();

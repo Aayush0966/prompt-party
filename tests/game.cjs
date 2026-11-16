@@ -758,3 +758,33 @@ test('Reset starts a new game id so old drafts cannot leak across games', () => 
     assert.notEqual(f.engine.snapshot().gameId, before);
   } finally { f.restore(); }
 });
+
+test('Draw mode has many unique subjects, similar MCQ distractors, and a ruin prompt', async () => {
+  const { SUBJECTS, SUBJECT_GROUPS, RUIN_STYLES, similarSubjects } = require('../lib/modes.ts');
+  assert.ok(SUBJECTS.length >= 80, `expected 80+ subjects, got ${SUBJECTS.length}`);
+  assert.equal(new Set(SUBJECTS).size, SUBJECTS.length, 'subjects must be unique');
+  for (const group of SUBJECT_GROUPS) {
+    assert.ok(group.items.length >= 8, `group ${group.category} too small`);
+    for (const s of group.items.slice(0, 3)) {
+      const d = similarSubjects(s, 3);
+      assert.equal(d.length, 3);
+      assert.ok(!d.includes(s), 'distractors must not include the answer');
+      assert.equal(new Set(d).size, 3, 'distractors must be distinct');
+      assert.ok(d.every((x) => SUBJECTS.includes(x)));
+      assert.ok(d.filter((x) => group.items.includes(x)).length >= 2, 'most distractors should come from the same group');
+    }
+  }
+  assert.equal(similarSubjects('not-a-subject', 3).length, 3, 'unknown subject still gets distractors');
+  const f = fixture('draw');
+  try {
+    f.engine.start();
+    f.ids.forEach((id) => f.engine.sketch(id, sketch));
+    await f.advance(900);
+    assert.ok(f.requests.length > 0);
+    assert.ok(f.requests.every((r) => /ruined/.test(r.prompt)), 'draw prompt must ask for a ruined version');
+    assert.ok(f.requests.every((r) => RUIN_STYLES.some((style) => r.prompt.includes(style))), 'draw prompt must carry a ruin style');
+    assert.ok(f.requests.every((r) => !SUBJECTS.includes(r.prompt)), 'draw prompt must not be the bare subject');
+    const s = f.engine.snapshot();
+    assert.equal(new Set(s.choices).size, 4);
+  } finally { f.restore(); }
+});
