@@ -3,9 +3,15 @@
 import { useEffect, useState } from 'react';
 import type { GameApi } from '@/lib/useGame';
 import { cx } from '@/lib/util';
+import ClassicReveal from './ClassicReveal';
 import { Avatar, Button, MiniBoard, TimerRing } from './ui';
 
 export default function Reveal({ g }: { g: GameApi }) {
+  if (g.view!.state.mode === 'classic') return <ClassicReveal g={g} />;
+  return <RoundReveal g={g} />;
+}
+
+function RoundReveal({ g }: { g: GameApi }) {
   const s = g.view!.state;
   const deadline = g.view!.deadline;
   const r = s.reveal;

@@ -6,10 +6,12 @@ import { clearRoomSession, readCheckpoint, readRoomSession, saveCheckpoint, save
 import { clearInviteUrl, inviteCodeFromSearch, savedNickname } from './navigation';
 import { HostEngine } from './engine';
 import { chunkString, shrinkImage } from './image';
+import { isValidRevealView, type RevealView } from '@/lib/reveal-sync';
 import { randomCode, sleep, waitFor } from './util';
 import type { GameMode, GameState, PrivateRound } from './types';
 
-const SKETCH_MAX = 90000;
+export type { RevealView };
+
 const IMG_BUFFER_TTL_MS = 10000;
 
 export interface View {
@@ -28,6 +30,11 @@ export interface GameApi {
   submitSabotage: (owner: string, twist: string) => void;
   submitVote: (target: string) => void;
   sendChat: (text: string) => void;
+  revealView: RevealView | null;
+  sendRevealView: (v: RevealView) => void;
+  requestRevealView: () => void;
+  selectAlbum: (index: number) => void;
+  requestImage: (imgId: string) => void;
   view: View | null;
   images: Record<string, string>;
   mine: string[];
@@ -40,9 +47,11 @@ export interface GameApi {
   createRoom: (name: string, mode?: GameMode) => Promise<void>;
   joinRoom: (code: string, name: string) => Promise<void>;
   submitPrompt: (text: string) => void;
+  sendDraft: (text: string) => void;
   submitGuess: (imgId: string, target: string) => void;
   startGame: () => void;
   skip: () => void;
+  retryGeneration: () => void;
   playAgain: () => void;
   leave: () => Promise<void>;
   clearError: () => void;
@@ -90,6 +99,7 @@ export function useGame(): GameApi {
   const [reconnecting, setReconnecting] = useState(false);
   const [pendingSabotage, setPendingSabotage] = useState<{ round: number; owner: string; twist: string } | null>(null);
   const [pendingVote, setPendingVote] = useState<{ round: number; target: string } | null>(null);
+  const [revealView, setRevealView] = useState<RevealView | null>(null);
   const recoveryStarted = useRef(false);
   const disconnectTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const resubscribeAttempts = useRef(0);
@@ -99,6 +109,8 @@ export function useGame(): GameApi {
   const hostIdRef = useRef('');
   const chRef = useRef<any>(null);
   const engineRef = useRef<HostEngine | null>(null);
+  const revealViewRef = useRef<RevealView | null>(null);
+  const lastPhaseRef = useRef('');
   const bufs = useRef<Record<string, { n: number; parts: string[]; got: number }>>({});
   const sketchBufs = useRef<Record<string, { n: number; parts: string[]; got: number }>>({});
   const gotState = useRef(false);
@@ -109,6 +121,10 @@ export function useGame(): GameApi {
       // Strictly newer revisions only: an equal-rev replay used to replace
       // the view and extend the deadline.
       if (prev && prev.state.code === s.code && prev.state.rev >= s.rev) return prev;
+      if (s.mode === 'classic' && s.phase === 'reveal' && lastPhaseRef.current && lastPhaseRef.current !== 'reveal') {
+        setImages({});
+      }
+      lastPhaseRef.current = s.phase;
       return { state: s, deadline: Date.now() + s.endsIn };
     });
   }, []);
@@ -126,7 +142,7 @@ export function useGame(): GameApi {
     // Validate chunk fields: a malformed {t:'img', n:1000000} used to create
     // a never-completing buffer, and a resend with a different n never
     // completed because b.n was never updated.
-    if (typeof m.id !== 'string' || !Number.isInteger(m.n) || m.n < 1 || m.n > 64 || !Number.isInteger(m.i) || m.i < 0 || m.i >= m.n || typeof m.data !== 'string') return;
+    if (typeof m.id !== 'string' || !Number.isInteger(m.n) || m.n < 1 || !Number.isInteger(m.i) || m.i < 0 || m.i >= m.n || typeof m.data !== 'string') return;
     let b = bufs.current[m.id];
     if (!b || b.n !== m.n) {
       b = bufs.current[m.id] = { n: m.n, parts: [], got: 0 };
@@ -135,7 +151,7 @@ export function useGame(): GameApi {
       setTimeout(() => {
         if (bufs.current[m.id] && bufs.current[m.id].got < bufs.current[m.id].n) {
           delete bufs.current[m.id];
-          chRef.current?.send({ type: 'broadcast', event: 'msg', payload: { t: 'img-request', id: m.id } });
+          chRef.current?.send({ type: 'broadcast', event: 'msg', payload: { t: 'img-request', id: idRef.current, imgId: m.id } });
         }
       }, IMG_BUFFER_TTL_MS);
     }
@@ -160,11 +176,17 @@ export function useGame(): GameApi {
     if (m.t === 'hello') eng.hello(m.id, m.name);
     else if (m.t === 'private-request') eng.requestPrivate(m.id, m.round);
     else if (m.t === 'state-request') eng.snapshot && chRef.current?.send({ type: 'broadcast', event: 'msg', payload: { t: 'state', state: eng.snapshot() } });
-    else if (m.t === 'img-request') eng.resendImage(m.id);
+    else if (m.t === 'img-request') eng.requestImage(m.id, typeof m.imgId === 'string' ? m.imgId : m.id);
+    else if (m.t === 'reveal-view-request') {
+      if (revealViewRef.current) {
+        chRef.current?.send({ type: 'broadcast', event: 'msg', payload: { t: 'reveal-view', id: idRef.current, ...revealViewRef.current } });
+      }
+    }
     else if (m.t === 'prompt') eng.prompt(m.id, m.text);
+    else if (m.t === 'draft') eng.draft(m.id, m.text, m.round);
     else if (m.t === 'sketch') eng.sketch(m.id, m.image);
     else if (m.t === 'sketch-chunk') {
-      if (typeof m.sketchId !== 'string' || !Number.isInteger(m.n) || m.n < 1 || m.n > 64 || !Number.isInteger(m.i) || m.i < 0 || m.i >= m.n || typeof m.data !== 'string') return;
+      if (typeof m.sketchId !== 'string' || !Number.isInteger(m.n) || m.n < 1 || !Number.isInteger(m.i) || m.i < 0 || m.i >= m.n || typeof m.data !== 'string') return;
       const b = (sketchBufs.current[m.sketchId] = sketchBufs.current[m.sketchId] || { n: m.n, parts: [], got: 0 });
       if (b.n !== m.n) { b.n = m.n; b.parts = []; b.got = 0; }
       if (b.parts[m.i] === undefined) { b.parts[m.i] = m.data; b.got++; }
@@ -188,6 +210,8 @@ export function useGame(): GameApi {
     chRef.current = null;
     engineRef.current?.destroy();
     engineRef.current = null;
+    revealViewRef.current = null;
+    lastPhaseRef.current = '';
     gotState.current = false;
     hostIdRef.current = '';
     bufs.current = {};
@@ -195,6 +219,7 @@ export function useGame(): GameApi {
     setPrivateRound(null);
     setPendingSabotage(null);
     setPendingVote(null);
+    setRevealView(null);
     setImages({});
     setMine([]);
     setClosed(false);
@@ -248,7 +273,14 @@ export function useGame(): GameApi {
           setClosed(true);
           clearRoomSession();
         } else if (m.t === 'private' && m.to === idRef.current) setPrivateRound(m.data);
-        else if (m.t === 'img') handleImg(m);
+        else if (m.t === 'reveal-view') {
+          if (m.id === hostIdRef.current && isValidRevealView(m)) {
+            setRevealView({ album: m.album, count: m.count, seg: m.seg, segProgress: m.segProgress, focalFrac: m.focalFrac });
+          }
+        }
+        else if (m.t === 'img') {
+          if (!m.to || m.to === idRef.current) handleImg(m);
+        }
         else if (m.t === 'mine') {
           if (m.to === idRef.current) addMine(m.id);
         } else if (m.t === 'reject' && m.to === idRef.current) {
@@ -331,14 +363,16 @@ export function useGame(): GameApi {
               ch.send({ type: 'broadcast', event: 'msg', payload: { t: 'state', state: s } });
             },
             onImage: (imgId, data) => setImages((prev) => ({ ...prev, [imgId]: data })),
-            sendImage: async (imgId, data) => {
+            sendImage: async (imgId, data, to) => {
               // One queue for all image sends, paced at ~60 ms per chunk:
               // 25 ms pacing plus concurrent send loops used to exceed the
               // 40 events/s Realtime cap and get broadcasts throttled.
               await enqueueSend(async () => {
                 const parts = chunkString(data);
                 for (let i = 0; i < parts.length; i++) {
-                  const payload = { t: 'img', id: imgId, i, n: parts.length, data: parts[i] };
+                  const payload = to
+                    ? { t: 'img', id: imgId, i, n: parts.length, data: parts[i], to }
+                    : { t: 'img', id: imgId, i, n: parts.length, data: parts[i] };
                   let r = await ch.send({ type: 'broadcast', event: 'msg', payload });
                   if (r !== 'ok') {
                     await sleep(150);
@@ -427,6 +461,12 @@ export function useGame(): GameApi {
   );
 
   const submitPrompt = useCallback((text: string) => sendToHost({ t: 'prompt', id: idRef.current, text }), [sendToHost]);
+  const sendDraft = useCallback(
+    (text: string) => {
+      if (view?.state.round) sendToHost({ t: 'draft', id: idRef.current, text, round: view.state.round });
+    },
+    [sendToHost, view?.state.round],
+  );
   const submitGuess = useCallback(
     (imgId: string, target: string) => {
       // Client-side tap time: the host scores the speed bonus from when the
@@ -438,6 +478,7 @@ export function useGame(): GameApi {
   );
   const startGame = useCallback(() => engineRef.current?.start(), []);
   const skip = useCallback(() => engineRef.current?.skip(), []);
+  const retryGeneration = useCallback(() => engineRef.current?.retryGeneration(), []);
   const playAgain = useCallback(() => {
     // Clear saved drafts: draft keys are per game, and a stale draft from
     // game 1 used to restore into game 2 (e.g. locking a player out of
@@ -521,6 +562,26 @@ export function useGame(): GameApi {
     if (round) sendToHost({ t: 'private-request', id: idRef.current, round });
   }, [round, sendToHost]);
 
+  const sendRevealView = useCallback((v: RevealView) => {
+    revealViewRef.current = v;
+    chRef.current?.send({ type: 'broadcast', event: 'msg', payload: { t: 'reveal-view', id: idRef.current, ...v } });
+  }, []);
+
+  const requestRevealView = useCallback(() => {
+    sendToHost({ t: 'reveal-view-request', id: idRef.current });
+  }, [sendToHost]);
+
+  const selectAlbum = useCallback((index: number) => {
+    engineRef.current?.selectAlbum(index);
+  }, []);
+
+  const requestImage = useCallback(
+    (imgId: string) => {
+      sendToHost({ t: 'img-request', id: idRef.current, imgId });
+    },
+    [sendToHost],
+  );
+
   useEffect(() => {
     const needsPrompts = phase === 'sabotage' && !(privateRound?.round === round && privateRound.prompts?.length);
     const needsWord = ['write', 'discuss', 'vote'].includes(phase || '') && ['draw', 'impostor'].includes(mode || '') && !(privateRound?.round === round && privateRound.word);
@@ -565,6 +626,10 @@ export function useGame(): GameApi {
       setImages({});
       setMine([]);
     }
+    if (phase && phase !== 'reveal') {
+      setRevealView(null);
+      revealViewRef.current = null;
+    }
   }, [phase]);
 
   useEffect(() => {
@@ -593,7 +658,6 @@ export function useGame(): GameApi {
       void (async () => {
         const shrunk = await shrinkImage(image);
         if (!shrunk) { setError('That sketch could not be read. Try drawing again.'); return; }
-        if (shrunk.length > SKETCH_MAX) { setError('That sketch is too big to send. Try a simpler drawing.'); return; }
         const parts = chunkString(shrunk);
         const sketchId = `${idRef.current}-${round}`;
         for (let i = 0; i < parts.length; i++) {
@@ -605,6 +669,11 @@ export function useGame(): GameApi {
     submitSabotage: (owner, twist) => { if (round && phase === 'sabotage') setPendingSabotage({ round, owner, twist }); },
     sendChat: (text) => sendToHost({ t: 'chat', id: idRef.current, text }),
     submitVote: (target) => { if (round && phase === 'vote') setPendingVote({ round, target }); },
+    revealView,
+    sendRevealView,
+    requestRevealView,
+    selectAlbum,
+    requestImage,
     view,
     images,
     mine,
@@ -617,9 +686,11 @@ export function useGame(): GameApi {
     createRoom,
     joinRoom,
     submitPrompt,
+    sendDraft,
     submitGuess,
     startGame,
     skip,
+    retryGeneration,
     playAgain,
     leave,
     clearError: () => setError(''),

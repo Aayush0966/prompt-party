@@ -4,7 +4,8 @@ A party game in the spirit of Gartic Phone, with AI images. Everyone gets the sa
 challenge, writes a prompt, the AI draws all of them, and the room guesses who wrote what.
 
 Stack: Next.js (App Router), Tailwind CSS 3, Supabase Realtime, Cloudflare Workers AI
-(`@cf/black-forest-labs/flux-1-schnell`).
+(`@cf/black-forest-labs/flux-1-schnell`), and optional friend-hosted GPUs (FLUX.2 klein 4B
+through ComfyUI, reached via the relay in `relay/`).
 
 ## Run it
 
@@ -23,9 +24,16 @@ player id) and join with the 4-letter code.
 | --- | --- |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Realtime rooms. Required. Find them in Supabase under Project settings, API. |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Real images. Optional. The token needs the "Workers AI" permission. |
+| `RELAY_URL`, `PARTY_ROOM_CODE` | Friend GPUs. Optional. See "Friend GPUs" below. |
 
-Without the Cloudflare pair, `/api/generate` returns generated demo drawings so the game is still
-fully playable. The same fallback is used if a single Workers AI call fails.
+`/api/generate` tries providers in this order and stops at the first real image:
+
+1. A friend's GPU through the relay (skipped when `RELAY_URL` is unset). Waits at most 25 seconds.
+2. Cloudflare Workers AI.
+3. Pollinations, for text prompts only.
+4. Nothing answered: `503 { "error": "ai-unavailable" }`. The game never returns demo art from the API.
+
+Sketches never go to Pollinations, because a fresh picture of the subject would reveal the answer.
 
 No database tables are needed. The game only uses Realtime Broadcast and Presence on public
 channels, which Supabase allows by default.
@@ -94,7 +102,14 @@ player they fooled.
 app/page.tsx                    Home, lobby, and game screens (via components/)
 app/layout.tsx                  Root layout
 app/globals.css                 Tailwind styles
-app/api/generate/route.ts       Workers AI call, with demo fallback
+app/api/generate/route.ts       Image chain: friend GPU, Workers AI, Pollinations, then 503
+app/api/gpu-status/route.ts     Friend GPU count for the lobby indicator
+lib/gpu.ts                      Relay client (server-side only)
+relay/src/core.ts               Relay logic: room code, job routing, timeouts, rate limit
+relay/src/index.ts              Cloudflare Worker and Durable Object wiring the relay
+worker/prompt-party-worker.mjs  Friend GPU worker (run on the volunteer's laptop)
+worker/comfy.mjs                ComfyUI setup, FLUX.2 klein graphs, job runner
+worker/models.mjs               Model files: checked by size, downloaded and resumed
 lib/engine.ts                   Game state machine (runs on the host)
 lib/useGame.ts                  Realtime channel + React state
 lib/demo.ts                     Demo drawings
@@ -132,6 +147,37 @@ tsconfig.json                   TypeScript configuration
 package.json                    Scripts and dependencies
 ```
 
+## Friend GPUs (optional)
+
+A friend can donate their laptop GPU. Players never install anything: they just open the site.
+The volunteer runs one command, which starts a local ComfyUI with FLUX.2 klein 4B and dials out
+to the relay. No ports are opened and no port forwarding is needed.
+
+**1. Deploy the relay** (Cloudflare free tier, from `relay/`):
+
+```bash
+npx wrangler deploy
+npx wrangler secret put ROOM_CODE      # any shared passphrase; the host picks it
+```
+
+**2. Point the game at it.** In Vercel (or `.env.local`), set `RELAY_URL` to the relay's URL and
+`PARTY_ROOM_CODE` to the same passphrase. Redeploy.
+
+**3. The volunteer runs the worker** (Node 22+, Python 3.10+, git, about 20 GB free disk, NVIDIA GPU
+with 8 GB VRAM or more recommended):
+
+```bash
+node worker/prompt-party-worker.mjs --relay https://<your-relay> --room <passphrase>
+```
+
+The first run clones ComfyUI into `~/.prompt-party/ComfyUI`, installs PyTorch and the ComfyUI
+requirements, and downloads the three model files (about 12.5 GB, resumable). Later runs skip
+straight to starting. If PyTorch cannot see the GPU, set `TORCH_INDEX_URL` to the CUDA index from
+pytorch.org and rerun.
+
+The lobby shows `GPUs online: N` to the host while a worker is connected. A worker that is offline
+or slow costs the game nothing: after 25 seconds the game moves on to the next provider.
+
 ## Party modes
 
 The host selects a mode while creating a room, or changes it in the lobby. The
@@ -166,7 +212,8 @@ structure, and confetti finish. Classic retains the rules and scoring above.
   their current secret again.
 
 Sketches are sent as 384px JPEG inputs to Workers AI's
-`@cf/black-forest-labs/flux-2-klein-4b`, using multipart `input_image_0` uploads.
+`@cf/black-forest-labs/flux-2-klein-4b`, using multipart `input_image_0` uploads. When a friend GPU
+is online it gets the sketch first, as the same FLUX.2 klein model run locally.
 Text modes retain `@cf/black-forest-labs/flux-1-schnell`. This is the multipart
 input-image pattern Cloudflare documents for FLUX.2 on Workers AI
 ([announcement](https://blog.cloudflare.com/flux-2-workers-ai/)).
@@ -198,7 +245,8 @@ npm run typecheck
 npm run build
 ```
 
-Tests use a simulated clock and mocked Workers AI; they never send paid AI calls.
+Tests use a simulated clock and mocked providers (Workers AI, Pollinations, the GPU relay); they
+never send paid AI calls. Relay logic is tested directly in `relay/src/core.ts`.
 
 ### Refresh and sabotage recovery
 

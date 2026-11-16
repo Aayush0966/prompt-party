@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node tests/game.cjs",
+    "test": "node --test \"tests/**/*.test.cjs\"",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

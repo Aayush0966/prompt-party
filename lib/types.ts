@@ -3,6 +3,23 @@ export interface PrivateRound { round: number; word?: string; prompts?: { owner:
 
 export type Phase = 'lobby' | 'sabotage' | 'discuss' | 'vote' | 'write' | 'generating' | 'guess' | 'reveal' | 'scores' | 'final';
 
+export type AlbumStepKind = 'prompt' | 'image' | 'description';
+
+export interface AlbumStep {
+  kind: AlbumStepKind;
+  playerId: string;
+  text?: string;
+  image?: string;
+}
+
+export interface Album {
+  id: string;
+  originId: string;
+  steps: AlbumStep[];
+  touchedBy: string[];
+  done: boolean;
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -33,13 +50,13 @@ export interface RevealData {
 export interface GameState {
   discussion: { id: string; player: string; text: string }[];
   mode: GameMode;
-  // Unique per game (changes on Play Again). Drafts are keyed by it so a
-  // previous game's saved prompt/vote cannot leak into the next game.
   gameId: string;
   activeEntry: { owner: string; prompt: string; twist: string } | null;
   choices: string[];
   imageOwners: Record<string, string>;
   impostorResult: { impostor: string; word: string; otherWord: string; caught: boolean; eliminated: string | null; votes: Record<string, string> } | null;
+  albums: Album[];
+  heldAlbums: Record<string, string>;
   code: string;
   hostId: string;
   phase: Phase;
@@ -58,6 +75,7 @@ export interface GameState {
   roundDelta: Record<string, number>;
   genDone: number;
   genTotal: number;
+  genError: string;
   demo: boolean;
   rev: number;
 }
