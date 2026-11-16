@@ -169,16 +169,19 @@ export class HostEngine {
 
   snapshot(): GameState {
     // Leaks closed on purpose: the sabotage answer (original author + twist)
-    // and the impostor image->owner map are only sent at reveal. During
-    // guess/discuss/vote they would give the game away.
+    // stays hidden until reveal. The impostor image->owner map is sent from
+    // discussion onward: knowing who made each picture is the point of the
+    // discussion, and it never reveals the impostor by itself — the secret
+    // words stay private until the reveal.
     const atReveal = this.phase === 'reveal';
+    const showOwners = this.mode === 'impostor' && ['discuss', 'vote', 'reveal'].includes(this.phase);
     return {
       discussion: this.discussion.map(m => ({ ...m })),
       mode: this.mode,
       gameId: this.gameId,
       activeEntry: this.mode === 'sabotage' && atReveal && this.gallery[this.current] ? { owner: this.gallery[this.current].originalOwner!, prompt: this.gallery[this.current].prompt, twist: this.gallery[this.current].twist! } : null,
       choices: [...this.choices],
-      imageOwners: this.mode === 'impostor' && atReveal ? Object.fromEntries(this.gallery.map(g => [g.id, g.owner])) : {},
+      imageOwners: showOwners ? Object.fromEntries(this.gallery.map(g => [g.id, g.owner])) : {},
       impostorResult: this.impostorResult,
       code: this.o.code,
       hostId: this.o.hostId,
@@ -392,7 +395,7 @@ export class HostEngine {
     if (this.players.filter((p) => p.online).length < this.minPlayers()) return false;
     this.challenges = pickChallenges(ROUNDS);
     // Deal word pairs without replacement for the whole game instead of
-    // re-drawing from 8 pairs every round.
+    // re-drawing from the pair list every round.
     this.wordPairs = shuffle(WORD_PAIRS).map((pair) => shuffle(pair));
     this.round = 0;
     this.impostorHistory = [];

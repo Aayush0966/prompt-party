@@ -148,9 +148,11 @@ test('Impostor conceals roles until voting, scores teams, rotates roles and ends
       await f.advance(900);
       const s = f.engine.snapshot();
       assert.equal(s.phase, 'discuss'); assert.equal(s.impostorResult, null);
-      // Image owners stay hidden until the reveal: the map plus the
-      // odd-one-out image would identify the impostor during discussion.
-      assert.equal(Object.keys(s.imageOwners).length, 0);
+      // Image owners are shown from discussion onward: the maker is part of
+      // the discussion, and tapping a picture votes for its maker. Only the
+      // secret words stay hidden.
+      assert.equal(Object.keys(s.imageOwners).length, 4);
+      assert.ok(s.gallery.every(id => f.ids.includes(s.imageOwners[id])));
       assert.ok(!JSON.stringify(s).includes('"word"'));
       f.engine.vote('p0', 'p1'); assert.equal(f.engine.snapshot().guessed.length, 0);
       await f.advance(30000);
@@ -787,4 +789,13 @@ test('Draw mode has many unique subjects, similar MCQ distractors, and a ruin pr
     const s = f.engine.snapshot();
     assert.equal(new Set(s.choices).size, 4);
   } finally { f.restore(); }
+});
+
+test('Impostor word pairs are many, unique, and close cousins', () => {
+  const { WORD_PAIRS } = require('../lib/modes.ts');
+  assert.ok(WORD_PAIRS.length >= 16, `expected 16+ pairs, got ${WORD_PAIRS.length}`);
+  WORD_PAIRS.forEach((pair) => assert.equal(pair.length, 2));
+  const words = WORD_PAIRS.flat();
+  assert.equal(new Set(words).size, words.length, 'no word may appear in two pairs');
+  assert.ok(words.every((w) => typeof w === 'string' && w.length > 0));
 });
