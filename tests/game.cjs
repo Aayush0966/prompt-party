@@ -136,7 +136,7 @@ test('Drawing uses real sketch input, private subjects, four choices and correct
   } finally { f.restore(); }
 });
 
-test('Impostor conceals roles until voting, scores teams, rotates roles and ends after three rounds', async () => {
+test('Impostor conceals roles until voting, scores teams, picks a random impostor and ends after three rounds', async () => {
   const f = fixture('impostor', 4), impostors = [];
   try {
     f.engine.start();
@@ -167,13 +167,15 @@ test('Impostor conceals roles until voting, scores teams, rotates roles and ends
       assert.equal(delta[impostor], 0); assert.ok(f.ids.filter(id => id !== impostor).every(id => delta[id] === 200));
       f.engine.skip();
     }
-    assert.equal(new Set(impostors).size, 3);
+    // The impostor is a fresh random pick every round, so it may repeat:
+    // the test only checks each round had a real participant as impostor.
+    assert.ok(impostors.every(id => f.ids.includes(id)));
     assert.equal(f.engine.snapshot().phase, 'final');
     f.engine.reset(); assert.equal(f.engine.snapshot().impostorResult, null);
   } finally { f.restore(); }
 });
 
-test('Impostor needs three players, ties mean survival, and next round changes impostor', async () => {
+test('Impostor needs three players, ties mean survival, and the impostor is re-drawn every round', async () => {
   // Two players can never work: the vote always ties 1-1, so the impostor
   // always escapes. Starting with two is blocked outright.
   const two = fixture('impostor', 2);
@@ -191,10 +193,12 @@ test('Impostor needs three players, ties mean survival, and next round changes i
     assert.equal(r.caught, false); assert.equal(r.eliminated, null);
     assert.equal(f.engine.snapshot().players.find(p => p.id === r.impostor).score, 300);
     f.engine.skip(); f.engine.skip();
-    // The impostor must alternate; inspect the next reveal.
+    // The next round draws a fresh impostor at random: it may be the same
+    // player again, so the test only checks the round plays through with a
+    // valid impostor.
     f.ids.forEach(id => f.engine.prompt(id, 'mystery'));
     await f.advance(900); f.engine.skip(); await f.advance(20000);
-    assert.notEqual(f.engine.snapshot().impostorResult.impostor, r.impostor);
+    assert.ok(f.ids.includes(f.engine.snapshot().impostorResult.impostor));
   } finally { f.restore(); }
 });
 

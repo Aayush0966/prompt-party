@@ -23,7 +23,7 @@ export const GEN_WATCHDOG_MS = 150000;
 // pictures, so dropping it would make a host refresh lose the round.
 // The quota risk is handled by throttling checkpoint writes in emit()
 // (at most once a second) instead of on every state change.
-const SAVED_FIELDS = ['players', 'phase', 'mode', 'gameId', 'discussion', 'lastChat', 'secrets', 'sketches', 'sabotages', 'impostor', 'impostorHistory', 'words', 'wordPairs', 'choices', 'impostorResult', 'round', 'challenges', 'endsAt', 'duration', 'rev', 'participants', 'prompts', 'submitted', 'gallery', 'images', 'creators', 'current', 'guesses', 'guessStart', 'reveal', 'roundStartScores', 'roundDelta', 'genDone', 'genTotal', 'demo'] as const;
+const SAVED_FIELDS = ['players', 'phase', 'mode', 'gameId', 'discussion', 'lastChat', 'secrets', 'sketches', 'sabotages', 'impostor', 'words', 'wordPairs', 'choices', 'impostorResult', 'round', 'challenges', 'endsAt', 'duration', 'rev', 'participants', 'prompts', 'submitted', 'gallery', 'images', 'creators', 'current', 'guesses', 'guessStart', 'reveal', 'roundStartScores', 'roundDelta', 'genDone', 'genTotal', 'demo'] as const;
 
 // Distinct fallbacks: every non-writer used to get the same potato prompt,
 // producing near-identical images that were unguessable by content.
@@ -82,7 +82,6 @@ export class HostEngine {
   private sketches: Record<string, string> = {};
   private sabotages: Record<string, { owner: string; twist: string }> = {};
   private impostor = '';
-  private impostorHistory: string[] = [];
   private words: string[] = [];
   private choices: string[] = [];
   private impostorResult: GameState['impostorResult'] = null;
@@ -398,7 +397,6 @@ export class HostEngine {
     // re-drawing from the pair list every round.
     this.wordPairs = shuffle(WORD_PAIRS).map((pair) => shuffle(pair));
     this.round = 0;
-    this.impostorHistory = [];
     this.players.forEach((p) => (p.score = 0));
     this.nextRound();
     return true;
@@ -438,7 +436,6 @@ export class HostEngine {
     this.lastChat = {};
     this.choices = [];
     this.impostor = '';
-    this.impostorHistory = [];
     this.words = [];
     this.wordPairs = [];
     this.challenges = [];
@@ -506,9 +503,9 @@ export class HostEngine {
     this.participants = this.players.filter((p) => p.online).map((p) => p.id);
     this.roundStartScores = Object.fromEntries(this.players.map((p) => [p.id, p.score]));
     if (this.mode === 'impostor') {
-      const eligible = this.participants.filter(id => !this.impostorHistory.includes(id));
-      this.impostor = shuffle(eligible.length ? eligible : this.participants.filter(id => id !== this.impostor))[0];
-      this.impostorHistory.push(this.impostor);
+      // Fresh random pick every round: anyone can be the impostor twice in
+      // a row, so nobody can count a rotation to work out who it is.
+      this.impostor = shuffle(this.participants)[0];
       this.words = this.wordPairs[this.round - 1] || shuffle(WORD_PAIRS)[0];
       this.participants.forEach(id => this.secrets[id] = { round: this.round, word: this.words[id === this.impostor ? 1 : 0] });
     } else if (this.mode === 'draw') {
