@@ -28,6 +28,13 @@ export default function Write({ g }: { g: GameApi }) {
     setImgError(false);
   }, [heldImageId]);
 
+  const requestImage = g.requestImage;
+  useEffect(() => {
+    if (!isDescribe || !heldImageId || heldImage || !requestImage) return;
+    const t = setTimeout(() => requestImage(heldImageId), 2500);
+    return () => clearTimeout(t);
+  }, [isDescribe, heldImageId, heldImage, requestImage]);
+
   const submit = () => {
     const t = text.trim();
     if (!t || sent.current || !holdingAlbum) return;

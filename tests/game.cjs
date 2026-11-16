@@ -150,7 +150,8 @@ test('Classic timeout submits draft if present, re-deals if empty, and re-deals 
     assert.equal(s.phase, 'write');
     assert.equal(s.round, 2);
     assert.equal(f.requests.length, 2);
-    assert.ok(f.requests.some((r) => r.prompt === 'p1 draft castle'));
+    const { enhanceClassicPrompt } = require('../lib/modes.ts');
+    assert.ok(f.requests.some((r) => r.prompt === enhanceClassicPrompt('p1 draft castle')));
 
     const p0AlbumId = s.albums.find((a) => a.originId === 'p0').id;
     const holderA = f.ids.find((id) => s.heldAlbums[id] === p0AlbumId);

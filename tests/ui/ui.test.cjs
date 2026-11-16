@@ -313,6 +313,12 @@ test('Realtime hook automatically rejoins player and host tabs after reload, pre
     assert.equal(fresh.api.view, null); assert.equal(fresh.api.inviteCode, inviteCode); assert.equal(fresh.api.restoring, false);
     await fresh.run(() => fresh.api.joinRoom(inviteCode, 'FirstTimer')); await tick();
     assert.equal(fresh.api.view.state.phase, 'lobby');
+    // Host reveal-view broadcasts sync to all guests; forged guest reveal-view broadcasts are ignored.
+    host.api.sendRevealView({ album: 0, count: 2, seg: 1, segProgress: 0.4, focalFrac: 0.5 }); await tick();
+    assert.deepEqual(invited.api.revealView, { album: 0, count: 2, seg: 1, segProgress: 0.4, focalFrac: 0.5 });
+    assert.deepEqual(fresh.api.revealView, { album: 0, count: 2, seg: 1, segProgress: 0.4, focalFrac: 0.5 });
+    fresh.api.sendRevealView({ album: 2, count: 6, seg: 4, segProgress: 1, focalFrac: 1 }); await tick();
+    assert.deepEqual(invited.api.revealView, { album: 0, count: 2, seg: 1, segProgress: 0.4, focalFrac: 0.5 });
     await fresh.run(() => fresh.api.leave()); await tick();
     assert.equal(fresh.api.view, null); assert.equal(fresh.api.inviteCode, null);
     assert.equal(fresh.location.search, ''); assert.equal(freshStorage.getItem('pp_room'), null);
@@ -361,4 +367,87 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
     assert.ok(html.includes('Join room ABCD')); assert.ok(html.includes('Your nickname'));
     assert.ok(!html.includes('Host a party')); assert.ok(html.includes('Back to main menu'));
   } finally { f.restore(); }
+});
+
+test('ClassicReveal locks non-host interaction, mirrors host step count, and computes jump-free cross-viewport scroll positions', async () => {
+  const { captureRevealScroll, computeGuestScrollY } = require('../../lib/reveal-sync.ts');
+  const ClassicReveal = require('../../components/ClassicReveal.tsx').default;
+  const c = fixture('classic', 3);
+  try {
+    c.engine.start();
+    c.ids.forEach((id) => c.engine.prompt(id, `origin ${id}`));
+    await c.advance(900);
+    c.ids.forEach((id) => c.engine.prompt(id, `desc r2 ${id}`));
+    await c.advance(900);
+    c.ids.forEach((id) => c.engine.prompt(id, `desc r3 ${id}`));
+    await c.advance(900);
+
+    const state = c.engine.snapshot();
+    const baseApi = {
+      view: { state, deadline: 0 },
+      privateRound: null,
+      images: {},
+      mine: [],
+      configured: true,
+      busy: false,
+      error: '',
+      selectAlbum() {},
+      skip() {},
+    };
+
+    // Host sees interactive album buttons and controls.
+    const hostHtml = renderToStaticMarkup(React.createElement(ClassicReveal, {
+      g: { ...baseApi, meId: 'p0', isHost: true, revealView: null },
+    }));
+    assert.ok(hostHtml.includes('<button'), 'host has interactive controls');
+    assert.ok(hostHtml.includes('Scroll down to reveal step 2 of 6'));
+
+    // Guest has zero buttons, pointer-events-none + select-none, and mirrors exact host step count.
+    const guestHtml = renderToStaticMarkup(React.createElement(ClassicReveal, {
+      g: {
+        ...baseApi,
+        meId: 'p1',
+        isHost: false,
+        revealView: { album: 0, count: 3, seg: 2, segProgress: 0.5, focalFrac: 0.5 },
+      },
+    }));
+    assert.ok(!guestHtml.includes('<button'), 'non-host cannot click any buttons in ClassicReveal');
+    assert.ok(guestHtml.includes('pointer-events-none'));
+    assert.ok(guestHtml.includes('select-none'));
+    assert.ok(guestHtml.includes('3 / 6 steps'), 'guest mirrors host revealed step count');
+    assert.ok(guestHtml.includes('Description'), 'step 3 description visible once host scrolled to 3');
+
+    // Identical viewports reproduce exact pixel scrollY.
+    const hostSteps = [
+      { top: 280, bottom: 440 },
+      { top: 460, bottom: 880 },
+      { top: 900, bottom: 1060 },
+    ];
+    for (const y of [0, 120, 340, 520]) {
+      const rv = captureRevealScroll(0, 3, y, 900, 1500, hostSteps, false);
+      const guestY = computeGuestScrollY(rv, 900, 1500, hostSteps, false);
+      assert.ok(Math.abs(guestY - y) < 1e-6, `identical viewport matches scrollY=${y} (got ${guestY})`);
+    }
+
+    // Appending step 4 below does not shift scroll coordinates while scrolling mid-album.
+    const beforeAppend = captureRevealScroll(0, 3, 460, 900, 1500, hostSteps, false);
+    const afterAppend = captureRevealScroll(0, 4, 460, 900, 1980, [...hostSteps, { top: 1080, bottom: 1500 }], false);
+    assert.equal(beforeAppend.seg, afterAppend.seg);
+    assert.ok(Math.abs(beforeAppend.segProgress - afterAppend.segProgress) < 1e-6);
+    assert.ok(Math.abs(beforeAppend.focalFrac - afterAppend.focalFrac) < 1e-6);
+
+    // Different viewport sizes (desktop host -> mobile guest) align top=0, centered card, and bottom=maxScroll.
+    const mobileSteps = [
+      { top: 340, bottom: 510 },
+      { top: 530, bottom: 870 },
+      { top: 890, bottom: 1060 },
+    ];
+    const topRv = captureRevealScroll(0, 3, 0, 900, 1400, hostSteps, true);
+    assert.equal(computeGuestScrollY(topRv, 700, 1300, mobileSteps, true), 0);
+
+    const bottomRv = captureRevealScroll(0, 3, 500, 900, 1400, hostSteps, true);
+    assert.equal(computeGuestScrollY(bottomRv, 700, 1300, mobileSteps, true), 600);
+  } finally {
+    c.restore();
+  }
 });

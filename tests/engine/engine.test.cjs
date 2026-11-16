@@ -117,7 +117,9 @@ test('Classic timeout submits draft if present, re-deals if empty, and re-deals 
     assert.equal(s.round, 2);
     // Round 1 generated 2 images (p0 submitted + p1 draft); p2's album has no steps yet.
     assert.equal(f.requests.length, 2);
-    assert.ok(f.requests.some((r) => r.prompt === 'p1 draft castle'));
+    const { enhanceClassicPrompt } = require('../../lib/modes.ts');
+    assert.ok(f.requests.some((r) => r.prompt === enhanceClassicPrompt('p1 draft castle')));
+    assert.ok(f.requests.every((r) => r.prompt !== 'p1 draft castle' && r.prompt !== 'p0 rocket'));
 
     // Find who holds p0's album in Round 2 (say holderA) and simulate no draft timeout for them.
     const p0AlbumId = s.albums.find((a) => a.originId === 'p0').id;
@@ -522,4 +524,77 @@ test('Impostor word pairs are many, unique, and close cousins', () => {
   const words = WORD_PAIRS.flat();
   assert.equal(new Set(words).size, words.length, 'no word may appear in two pairs');
   assert.ok(words.every((w) => typeof w === 'string' && w.length > 0));
+});
+
+test('Classic mode enhances prompts creatively, delivers only held images during write, and streams reveal images on host scroll', async () => {
+  const { enhanceClassicPrompt } = require('../../lib/modes.ts');
+  const { HostEngine } = require('../../lib/engine.ts');
+  const f = fixture('classic', 3);
+  const hostImages = [];
+  const sentImages = [];
+  f.options.onImage = (id) => hostImages.push(id);
+  f.options.sendImage = async (id, _data, to) => { sentImages.push({ id, to }); };
+  const engine = new HostEngine(f.options);
+  f.ids.slice(1).forEach((id) => engine.hello(id, id));
+  try {
+    engine.start();
+    f.ids.forEach((id) => engine.prompt(id, `tiny ${id} frog`));
+    assert.ok(f.requests.every((r, i) => r.prompt === enhanceClassicPrompt(`tiny p${i} frog`)));
+    await f.advance(900);
+
+    // Round 2 write: host gets only its own dealt image via onImage; each guest gets only its own dealt image via targeted sendImage.
+    let s = engine.snapshot();
+    assert.equal(s.phase, 'write');
+    assert.equal(hostImages.length, 1);
+    assert.equal(sentImages.length, 2);
+    assert.deepEqual(sentImages.map((x) => x.to).sort(), ['p1', 'p2']);
+
+    // Guests cannot peek at another player's album image during write.
+    const otherAlbum = s.albums.find((a) => a.id !== s.heldAlbums.p1);
+    const otherImg = otherAlbum.steps.find((st) => st.image).image;
+    const beforePeek = sentImages.length;
+    engine.requestImage('p1', otherImg);
+    assert.equal(sentImages.length, beforePeek, 'unheld album image request rejected during write');
+
+    f.ids.forEach((id) => engine.prompt(id, `r2 ${id}`));
+    await f.advance(900);
+    hostImages.length = 0;
+    sentImages.length = 0;
+
+    // Final round -> reveal: zero images pushed upfront before host scrolls.
+    f.ids.forEach((id) => engine.prompt(id, `r3 ${id}`));
+    await f.advance(900);
+    s = engine.snapshot();
+    assert.equal(s.phase, 'reveal');
+    assert.equal(hostImages.length, 0, 'reveal does not preload all host images upfront');
+    assert.equal(sentImages.length, 0, 'reveal does not broadcast all images upfront');
+
+    // Album steps preserve exact player text without leaking AI enhancement text.
+    for (const album of s.albums) {
+      for (const st of album.steps) {
+        if (st.text) assert.ok(!st.text.includes('imaginative') && !st.text.includes('cinematic'));
+      }
+    }
+
+    const firstImg = s.albums[0].steps.find((st) => st.image).image;
+    const secondImg = s.albums[0].steps.filter((st) => st.image)[1].image;
+
+    // Guest cannot force-load an image the host has not scrolled to yet.
+    engine.requestImage('p1', secondImg);
+    assert.equal(sentImages.length, 0);
+
+    // Host scrolls to firstImg: host receives it immediately and broadcasts it once to guests.
+    engine.requestImage('p0', firstImg);
+    assert.deepEqual(hostImages, [firstImg]);
+    assert.deepEqual(sentImages, [{ id: firstImg, to: undefined }]);
+
+    // Host selects albums directly via selectAlbum.
+    engine.selectAlbum(2);
+    assert.equal(engine.snapshot().current, 2);
+    engine.selectAlbum(0);
+    assert.equal(engine.snapshot().current, 0);
+  } finally {
+    engine.destroy();
+    f.restore();
+  }
 });

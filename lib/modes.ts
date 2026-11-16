@@ -56,4 +56,22 @@ export function similarSubjects(subject: string, n: number): string[] {
 export const DRAW_ENHANCE_PROMPT =
   'Transform and enhance this rough hand-drawn sketch into a highly detailed, realistic real-world photograph. Preserve the exact layout, shapes, and subject of the drawing with natural lighting, realistic materials and textures, sharp focus, and true-to-life photography. No text, words, or labels.';
 
+const CLASSIC_CREATIVE_DIRECTIONS = [
+  'creatively reimagined with inventive background details, expressive character personality and pose, warm cinematic lighting, rich textures, and lively visual storytelling',
+  'elevated with imaginative environmental details, dynamic perspective, vibrant color harmony, atmospheric depth, expressive mood, and artful composition',
+  'brought to life with playful creative flair, richly detailed surroundings, dramatic lighting, expressive action, intricate textures, and striking framing',
+  'expanded into a vivid story-filled scene with imaginative setting details, expressive emotion, moody atmospheric lighting, crisp textures, and bold composition',
+] as const;
+
+// Deterministic per prompt so background pre-generation cache keys match final round generation.
+export function enhanceClassicPrompt(prompt: string): string {
+  const clean = prompt.trim();
+  let hash = 0;
+  for (let i = 0; i < clean.length; i++) {
+    hash = (hash * 31 + clean.charCodeAt(i)) | 0;
+  }
+  const direction = CLASSIC_CREATIVE_DIRECTIONS[Math.abs(hash) % CLASSIC_CREATIVE_DIRECTIONS.length];
+  return `${clean}, ${direction}`;
+}
+
 export const WORD_PAIRS = [['cat', 'tiger'], ['dog', 'wolf'], ['moon', 'sun'], ['pizza', 'cake'], ['beach', 'desert'], ['dragon', 'dinosaur'], ['robot', 'astronaut'], ['library', 'school'], ['coffee', 'tea'], ['guitar', 'violin'], ['ocean', 'lake'], ['king', 'queen'], ['horse', 'zebra'], ['train', 'bus'], ['castle', 'palace'], ['bread', 'croissant'], ['apple', 'orange'], ['lion', 'leopard']];

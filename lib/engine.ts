@@ -1,6 +1,6 @@
 import type { Album, GameMode, GameState, Phase, Player, PrivateRound, RevealData, RevealGuess } from './types';
-import { collectAlbumImageIds, createAlbums, dealAlbums, snapshotAlbums } from './albums';
-import { DRAW_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECTS, TWISTS, WORD_PAIRS, similarSubjects } from './modes';
+import { createAlbums, dealAlbums, heldAlbumImage, snapshotAlbums } from './albums';
+import { DRAW_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECTS, TWISTS, WORD_PAIRS, enhanceClassicPrompt, similarSubjects } from './modes';
 import { pickChallenges } from './challenges';
 import { shrinkImage } from './image';
 import { shuffle, sleep, uid } from './util';
@@ -56,7 +56,7 @@ export interface EngineOptions {
   onState: (s: GameState) => void;
   onCheckpoint?: (checkpoint: string) => boolean | void;
   onImage: (id: string, data: string) => void;
-  sendImage: (id: string, data: string) => Promise<void>;
+  sendImage: (id: string, data: string, to?: string) => Promise<void>;
   send: (msg: any) => void;
 }
 
@@ -110,6 +110,8 @@ export class HostEngine {
   private revealTimerArmed = false;
   private imageCtrls = new Set<AbortController>();
   private pregen = new Map<string, { key: string; promise: Promise<string>; failed: boolean }>();
+  private lazyPushed = new Map<string, number>();
+  private revealedImages = new Set<string>();
   private genResults = new Map<string, string>();
   private lastCheckpointAt = 0;
   private lastCheckpointPhase: Phase | '' = '';
@@ -146,7 +148,18 @@ export class HostEngine {
   }
 
   resume() {
-    Object.entries(this.images).forEach(([id, data]) => this.o.onImage(id, data));
+    if (this.mode === 'classic') {
+      if (this.phase === 'write') {
+        const hostHeld = heldAlbumImage(this.albums, this.heldAlbums, this.o.hostId);
+        if (hostHeld && this.images[hostHeld]) this.o.onImage(hostHeld, this.images[hostHeld]);
+      } else if (this.phase === 'reveal') {
+        this.revealedImages.forEach((id) => {
+          if (this.images[id]) this.o.onImage(id, this.images[id]);
+        });
+      }
+    } else {
+      Object.entries(this.images).forEach(([id, data]) => this.o.onImage(id, data));
+    }
     this.sendSecret(this.o.hostId);
     this.resendImages();
     const remaining = Math.max(0, this.endsAt - Date.now());
@@ -160,7 +173,8 @@ export class HostEngine {
         Object.entries(this.sketches).forEach(([id, img]) => this.startPregen(id, DRAW_ENHANCE_PROMPT, img));
       } else if (this.mode === 'classic' || this.mode === 'impostor') {
         this.submitted.forEach((id) => {
-          if (this.prompts[id]) this.startPregen(id, this.prompts[id]);
+          if (!this.prompts[id]) return;
+          this.startPregen(id, this.mode === 'classic' ? enhanceClassicPrompt(this.prompts[id]) : this.prompts[id]);
         });
       }
     } else if (this.phase === 'sabotage') {
@@ -347,6 +361,7 @@ export class HostEngine {
           this.heldAlbums[replacement.id] = albumId;
           album.touchedBy.push(replacement.id);
           if (!this.participants.includes(replacement.id)) this.participants.push(replacement.id);
+          this.deliverHeldImage(replacement.id);
         }
       }
     }
@@ -454,6 +469,8 @@ export class HostEngine {
     this.duration = 0;
     this.gallery = [];
     this.images = {};
+    this.lazyPushed.clear();
+    this.revealedImages.clear();
     this.creators = [];
     this.submitted = [];
     this.guesses = {};
@@ -540,6 +557,8 @@ export class HostEngine {
     this.submitted = [];
     this.gallery = [];
     this.images = {};
+    this.lazyPushed.clear();
+    this.revealedImages.clear();
     this.creators = [];
     this.reveal = null;
     this.current = 0;
@@ -592,7 +611,7 @@ export class HostEngine {
     delete this.drafts[id];
     this.submitted.push(id);
     if (this.mode === 'classic' || this.mode === 'impostor') {
-      this.startPregen(id, clean);
+      this.startPregen(id, this.mode === 'classic' ? enhanceClassicPrompt(clean) : clean);
     }
     this.emit();
     this.checkProgress();
@@ -880,7 +899,10 @@ export class HostEngine {
   private async runClassicGeneration(stale: () => boolean): Promise<void> {
     const jobs = Object.entries(this.heldAlbums)
       .filter(([id]) => !!this.prompts[id]?.trim())
-      .map(([id, albumId]) => ({ id, albumId, prompt: this.prompts[id].trim() }));
+      .map(([id, albumId]) => {
+        const prompt = this.prompts[id].trim();
+        return { id, albumId, prompt, imagePrompt: enhanceClassicPrompt(prompt) };
+      });
 
     this.genTotal = jobs.length;
     this.genDone = jobs.filter((j) => this.genResults.has(j.id)).length;
@@ -897,10 +919,10 @@ export class HostEngine {
         const cached = this.genResults.get(j.id);
         if (cached) return { ok: true as const, job: j, data: cached };
 
-        const key = `${j.prompt}\0`;
+        const key = `${j.imagePrompt}\0`;
         const existing = this.pregen.get(j.id);
         this.pregen.delete(j.id);
-        const promise = existing && !existing.failed && existing.key === key ? existing.promise : this.makeImage(j.prompt);
+        const promise = existing && !existing.failed && existing.key === key ? existing.promise : this.makeImage(j.imagePrompt);
 
         try {
           const data = await promise;
@@ -935,20 +957,12 @@ export class HostEngine {
       created.push({ id: imgId, albumId: outcome.job.albumId, playerId: outcome.job.id, prompt: outcome.job.prompt });
     }
 
+    // Classic keeps generated images in the host engine and streams only each player's dealt
+    // image during write rounds and each revealed image as the host scrolls during reveal.
     for (const item of created) {
       if (stale()) return;
       const album = this.albums.find((a) => a.id === item.albumId);
       if (!album) continue;
-      try {
-        this.o.onImage(item.id, this.images[item.id]);
-        await this.o.sendImage(item.id, this.images[item.id]);
-      } catch {
-        try {
-          await this.o.sendImage(item.id, this.images[item.id]);
-        } catch {
-          // Host still retains the image and resendImages() delivers it on reconnect.
-        }
-      }
       album.steps.push(
         { kind: album.steps.length === 0 ? 'prompt' : 'description', playerId: item.playerId, text: item.prompt },
         { kind: 'image', playerId: item.playerId, image: item.id },
@@ -958,6 +972,18 @@ export class HostEngine {
     await sleep(900);
     if (stale()) return;
     this.dealOrReveal();
+  }
+
+  private deliverHeldImage(playerId: string) {
+    const imgId = heldAlbumImage(this.albums, this.heldAlbums, playerId);
+    if (!imgId || !this.images[imgId]) return;
+    if (playerId === this.o.hostId) {
+      this.o.onImage(imgId, this.images[imgId]);
+      return;
+    }
+    void this.o.sendImage(imgId, this.images[imgId], playerId).catch(() => {
+      void this.o.sendImage(imgId, this.images[imgId], playerId).catch(() => {});
+    });
   }
 
   private dealOrReveal() {
@@ -981,6 +1007,7 @@ export class HostEngine {
       this.heldAlbums[playerId] = albumId;
       const album = this.albums.find((a) => a.id === albumId);
       if (album && !album.touchedBy.includes(playerId)) album.touchedBy.push(playerId);
+      this.deliverHeldImage(playerId);
     }
 
     this.round++;
@@ -1005,10 +1032,20 @@ export class HostEngine {
     this.heldAlbums = {};
     this.gallery = [];
     this.reveal = null;
+    this.lazyPushed.clear();
+    this.revealedImages.clear();
     this.current = 0;
     this.phase = 'reveal';
     this.duration = 0;
     this.endsAt = 0;
+    this.emit();
+  }
+
+  selectAlbum(index: number) {
+    if (this.mode !== 'classic' || this.phase !== 'reveal') return;
+    const completed = this.albums.filter((a) => a.steps.length > 0);
+    if (!Number.isInteger(index) || index < 0 || index >= completed.length || index === this.current) return;
+    this.current = index;
     this.emit();
   }
 
@@ -1160,6 +1197,31 @@ export class HostEngine {
     }
   }
 
+  requestImage(requesterId: string, imgId: string) {
+    const data = this.images[imgId];
+    if (!data) return;
+    if (this.mode === 'classic') {
+      if (this.phase === 'write') {
+        if (heldAlbumImage(this.albums, this.heldAlbums, requesterId) !== imgId) return;
+        this.deliverHeldImage(requesterId);
+        return;
+      }
+      if (this.phase !== 'reveal' && this.phase !== 'final') return;
+      if (requesterId === this.o.hostId) {
+        this.revealedImages.add(imgId);
+        this.o.onImage(imgId, data);
+      } else if (!this.revealedImages.has(imgId)) {
+        return;
+      }
+      const now = Date.now();
+      if (now - (this.lazyPushed.get(imgId) ?? 0) < 2500) return;
+      this.lazyPushed.set(imgId, now);
+      void this.o.sendImage(imgId, data).catch(() => this.lazyPushed.delete(imgId));
+      return;
+    }
+    this.resendImage(imgId);
+  }
+
   resendImage(id: string) {
     const e = this.gallery.find((g) => g.id === id);
     const data = this.images[id];
@@ -1175,26 +1237,42 @@ export class HostEngine {
   }
 
   private resendImages() {
-    const albumIds = collectAlbumImageIds(this.albums);
-    if (this.resending || (!this.gallery.length && !albumIds.length)) return;
+    if (this.resending) return;
+    if (this.mode === 'classic') {
+      if (this.phase === 'write') {
+        for (const playerId of Object.keys(this.heldAlbums)) {
+          if (this.isOnline(playerId)) this.deliverHeldImage(playerId);
+        }
+        return;
+      }
+      if (this.phase !== 'reveal' || !this.revealedImages.size) return;
+      this.resending = true;
+      (async () => {
+        try {
+          for (const id of [...this.revealedImages]) {
+            if (!this.images[id]) continue;
+            try {
+              await this.o.sendImage(id, this.images[id]);
+            } catch {
+              // Continue resending remaining revealed images.
+            }
+          }
+        } finally {
+          this.resending = false;
+        }
+      })();
+      return;
+    }
+
+    if (!this.gallery.length) return;
     this.resending = true;
     (async () => {
       try {
-        const sent = new Set<string>();
         for (const e of this.gallery) {
           if (!this.images[e.id]) continue;
-          sent.add(e.id);
           try {
             this.o.send({ t: 'mine', to: e.owner, id: e.id });
             await this.o.sendImage(e.id, this.images[e.id]);
-          } catch {
-            // Continue resending remaining images.
-          }
-        }
-        for (const id of albumIds) {
-          if (sent.has(id) || !this.images[id]) continue;
-          try {
-            await this.o.sendImage(id, this.images[id]);
           } catch {
             // Continue resending remaining images.
           }
