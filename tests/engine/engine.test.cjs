@@ -485,15 +485,15 @@ test('Locking in starts silent background generation immediately in every mode w
   }
 });
 
-test('Failed local model shows clear error instead of demo art and supports retryGeneration', async () => {
+test('Failed generation shows a clear error and supports retryGeneration', async () => {
   const f = fixture('classic');
   let failOnce = true;
   global.fetch = async (_url, init) => {
     f.requests.push(JSON.parse(init.body));
     if (failOnce) {
-      return { ok: false, status: 503, json: async () => ({ error: 'no-worker', message: 'No local GPU worker is connected to the relay.' }) };
+      return { ok: false, status: 429, json: async () => ({ error: 'rate-limited', message: 'Too many requests. Try again in a minute.' }) };
     }
-    return { ok: true, json: async () => ({ image: 'data:image/svg+xml,real-local' }) };
+    return { ok: true, json: async () => ({ image: 'data:image/svg+xml,real-image' }) };
   };
   try {
     f.engine.start();
@@ -502,7 +502,7 @@ test('Failed local model shows clear error instead of demo art and supports retr
     const s = f.engine.snapshot();
     assert.equal(s.phase, 'generating');
     assert.equal(s.demo, false);
-    assert.equal(s.genError, 'No local GPU worker is connected to the relay.');
+    assert.equal(s.genError, 'Too many requests. Try again in a minute.');
     assert.equal(s.albums.every((a) => a.steps.length === 0), true);
 
     failOnce = false;

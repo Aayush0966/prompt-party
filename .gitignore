@@ -8,6 +8,3 @@ next-env.d.ts
 # Model weights (FLUX.2 klein, Qwen, VAE) are ~12.5 GB; never commit them.
 *.safetensors
 *.part
-# Relay local dev secrets and build output
-relay/.dev.vars
-relay/.wrangler

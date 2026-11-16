@@ -681,7 +681,7 @@ export class HostEngine {
       });
       const json = await res.json().catch(() => null);
       if (res.ok === false || !json?.image) {
-        throw new Error(json?.message || json?.error || `Local model unavailable (HTTP ${res.status || 'error'}).`);
+        throw new Error(json?.message || json?.error || `AI unavailable (HTTP ${res.status || 'error'}).`);
       }
       const shrunk = await shrinkImage(json.image);
       if (!shrunk) throw new Error('Generated image could not be processed.');
@@ -839,7 +839,7 @@ export class HostEngine {
         } catch (err) {
           return {
             ok: false as const,
-            error: err instanceof Error ? err.message : 'Local model is unavailable.',
+            error: err instanceof Error ? err.message : 'Image generation is unavailable.',
           };
         }
       }),
@@ -935,7 +935,7 @@ export class HostEngine {
         } catch (err) {
           return {
             ok: false as const,
-            error: err instanceof Error ? err.message : 'Local model is unavailable.',
+            error: err instanceof Error ? err.message : 'Image generation is unavailable.',
           };
         }
       }),

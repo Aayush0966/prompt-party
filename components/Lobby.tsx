@@ -5,7 +5,6 @@ import type { GameApi } from '@/lib/useGame';
 import { MIN_PLAYERS_BY_MODE } from '@/lib/modes';
 import { clearDraftsForRoom, bumpGameEpoch } from '@/lib/useRoomDraft';
 import ModeSelect from './ModeSelect';
-import GpuStatus from './GpuStatus';
 import { Avatar, Button, Dots } from './ui';
 
 const TILE_COLORS = ['bg-sun', 'bg-bubblegum', 'bg-mint', 'bg-white'];
@@ -42,7 +41,6 @@ export default function Lobby({ g }: { g: GameApi }) {
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-4 py-4">
       <header className="flex flex-wrap items-center justify-end gap-2">
-        {g.isHost && <GpuStatus />}
         <span className="chunk rounded-full px-4 py-1.5 text-base font-extrabold shadow-chunk-sm">
           {s.players.length} of 8 players
         </span>

@@ -356,11 +356,11 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
       assert.ok(html.includes('Quit to menu'), `${phase} has an exit`);
       assert.ok(html.includes('Leaving closes the room for everyone.'));
     }
-    g.view.state = { ...f.engine.snapshot(), phase: 'generating', genError: 'No local GPU worker is connected to the relay.' };
+    g.view.state = { ...f.engine.snapshot(), phase: 'generating', genError: 'AI unavailable. Try again.' };
     const errHtml = renderToStaticMarkup(React.createElement(module.exports.default));
-    assert.ok(errHtml.includes('Local model unavailable'));
-    assert.ok(errHtml.includes('No local GPU worker is connected to the relay.'));
-    assert.ok(errHtml.includes('Retry with local model'));
+    assert.ok(errHtml.includes('AI unavailable'));
+    assert.ok(errHtml.includes('AI unavailable. Try again.'));
+    assert.ok(errHtml.includes('Retry'));
     assert.ok(!errHtml.includes('demo art'));
     g = { ...g, view: null, inviteCode: 'ABCD' };
     const html = renderToStaticMarkup(React.createElement(module.exports.default));
