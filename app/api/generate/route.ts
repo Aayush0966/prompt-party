@@ -50,6 +50,27 @@ export function __resetRateLimits(): void {
   rateLimitHits.clear();
 }
 
+// Second-chance image provider when Workers AI fails — most often the daily
+// free allocation of 10,000 neurons running out (HTTP 429, error 4006).
+// Pollinations is free with no key and returns a real FLUX image in ~1s.
+// Text-to-image only: a sketch must never go here, because generating a fresh
+// picture of the subject would give the answer away in draw mode. Returns a
+// data URI, or null when the fallback also fails.
+async function pollinationsImage(prompt: string): Promise<string | null> {
+  try {
+    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=512&height=512&model=flux&nologo=true&seed=${Math.floor(Math.random() * 1e9)}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
+    if (!res.ok) return null;
+    const type = (res.headers.get('content-type') || '').split(';')[0];
+    if (!type.startsWith('image/')) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length) return null;
+    return `data:${type};base64,${buf.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
 export async function POST(req: Request) {
   const retryAfter = checkRateLimit(getClientIp(req));
   if (retryAfter !== null) {
@@ -115,6 +136,11 @@ export async function POST(req: Request) {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.warn('[generate] Workers AI error:', message);
+    // Text prompts only: one second chance at a real image before demo art.
+    if (!sketch) {
+      const fallback = await pollinationsImage(prompt);
+      if (fallback) return NextResponse.json({ image: fallback, demo: false });
+    }
     return NextResponse.json({ image: sketch ? demoSketch(sketch) : demoImage(prompt), demo: true, demoReason: 'provider-error' });
   }
 }

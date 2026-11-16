@@ -803,3 +803,50 @@ test('Impostor word pairs are many, unique, and close cousins', () => {
   assert.equal(new Set(words).size, words.length, 'no word may appear in two pairs');
   assert.ok(words.every((w) => typeof w === 'string' && w.length > 0));
 });
+
+test('Generate API falls back to Pollinations for text prompts when Workers AI fails, never for sketches', async () => {
+  const account = process.env.CLOUDFLARE_ACCOUNT_ID, token = process.env.CLOUDFLARE_API_TOKEN;
+  const originalFetch = global.fetch;
+  const request = (ip, body) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body) });
+  try {
+    __resetRateLimits();
+    process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account'; process.env.CLOUDFLARE_API_TOKEN = 'test-token';
+    const calls = [];
+    global.fetch = async (url) => {
+      calls.push(String(url));
+      if (String(url).includes('pollinations')) {
+        return { ok: true, headers: new Headers({ 'content-type': 'image/jpeg' }), arrayBuffer: async () => Buffer.from('fake-jpeg-bytes') };
+      }
+      throw new Error('Workers AI returned 429');
+    };
+    // Text prompt: Cloudflare fails, Pollinations answers with a real image.
+    let res = await POST(request('203.0.113.30', { prompt: 'a red apple' }));
+    let json = await res.json();
+    assert.equal(json.demo, false);
+    assert.equal(json.image, `data:image/jpeg;base64,${Buffer.from('fake-jpeg-bytes').toString('base64')}`);
+    assert.ok(calls.some((u) => u.includes('pollinations.ai/prompt/a%20red%20apple')));
+    // Sketch prompt: the fallback must never run — a fresh picture of the
+    // subject would give the draw-mode answer away. Demo art keeps the sketch.
+    calls.length = 0;
+    res = await POST(request('203.0.113.31', { prompt: 'finish this sketch', sketch }));
+    json = await res.json();
+    assert.equal(json.demo, true);
+    assert.equal(json.demoReason, 'provider-error');
+    assert.ok(decodeURIComponent(json.image).includes(sketch));
+    assert.ok(!calls.some((u) => u.includes('pollinations')));
+    // Both providers down: demo art, still provider-error.
+    global.fetch = async (url) => {
+      if (String(url).includes('pollinations')) return { ok: false, status: 500, headers: new Headers(), arrayBuffer: async () => Buffer.from('') };
+      throw new Error('Workers AI returned 429');
+    };
+    res = await POST(request('203.0.113.32', { prompt: 'a red apple' }));
+    json = await res.json();
+    assert.equal(json.demo, true);
+    assert.equal(json.demoReason, 'provider-error');
+  } finally {
+    global.fetch = originalFetch;
+    __resetRateLimits();
+    if (account === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = account;
+    if (token === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = token;
+  }
+});
