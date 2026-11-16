@@ -19,8 +19,8 @@ export const MODES: Record<GameMode, { name: string; icon: string; description: 
   draw: {
     name: 'Draw Bad, AI Ruins It',
     icon: '✏️',
-    description: '20 seconds to doodle. AI makes it realistic.',
-    rules: '3 rounds. Draw your secret subject in 20 seconds. AI enhances your sketch into a realistic image without knowing the word. Guess each subject for 100–150 points. A drawing nobody guesses earns 100.',
+    description: '30 seconds to doodle. AI makes it realistic.',
+    rules: '3 rounds. Draw your secret subject in 30 seconds. AI enhances your sketch into a realistic image without knowing the word. Guess each subject for 100–150 points. A drawing nobody guesses earns 100.',
   },
   impostor: {
     name: 'The Impostor',

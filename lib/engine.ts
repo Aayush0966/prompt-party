@@ -9,6 +9,7 @@ export { MIN_PLAYERS_BY_MODE };
 
 export const ROUNDS = 3;
 export const WRITE_MS = 60000;
+export const DRAW_MS = 30000;
 export const WRITE_GRACE_MS = 2500;
 export const GUESS_MS = 15000;
 export const REVEAL_MS = 8000;
@@ -171,7 +172,7 @@ export class HostEngine {
       write: () => this.afterWrite(),
       sabotage: () => { void this.generate(); },
       guess: () => this.toReveal(),
-      reveal: () => this.afterReveal(),
+      reveal: this.mode === 'classic' ? undefined : () => this.afterReveal(),
       discuss: () => this.startVote(),
       vote: () => this.resolveVote(),
       scores: () => this.afterScores(),
@@ -565,7 +566,7 @@ export class HostEngine {
     }
 
     this.participants.forEach((id) => this.sendSecret(id));
-    this.duration = this.mode === 'draw' ? 20000 : WRITE_MS;
+    this.duration = this.mode === 'draw' ? DRAW_MS : WRITE_MS;
     this.endsAt = Date.now() + this.duration;
     this.setTimer(this.duration + WRITE_GRACE_MS, () => this.afterWrite());
     this.emit();
@@ -1004,10 +1005,10 @@ export class HostEngine {
     this.heldAlbums = {};
     this.gallery = [];
     this.reveal = null;
+    this.current = 0;
     this.phase = 'reveal';
-    this.duration = Math.max(30000, this.albums.length * 10000);
-    this.endsAt = Date.now() + this.duration;
-    this.setTimer(this.duration, () => this.afterReveal());
+    this.duration = 0;
+    this.endsAt = 0;
     this.emit();
   }
 
@@ -1115,6 +1116,12 @@ export class HostEngine {
   private afterReveal() {
     if (this.phase !== 'reveal') return;
     if (this.mode === 'classic') {
+      const completed = this.albums.filter((a) => a.steps.length > 0);
+      if (this.current + 1 < completed.length) {
+        this.current++;
+        this.emit();
+        return;
+      }
       this.clearTimer();
       this.phase = 'final';
       this.endsAt = 0;

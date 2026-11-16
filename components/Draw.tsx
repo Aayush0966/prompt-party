@@ -88,7 +88,7 @@ export default function Draw({ g }: { g: GameApi }) {
   };
   return <div className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-4 px-4 py-4">
     <header className="flex items-center justify-between"><RoundPips round={s.round} total={s.totalRounds} /><TimerRing deadline={g.view!.deadline} duration={s.duration} /></header>
-    <section className="chunk p-4 text-center"><p className="font-bold">Your secret drawing challenge</p><h1 className="font-display text-4xl">{g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving subject…'}</h1><p className="font-bold">20 seconds. Draw your subject clearly. No letters!</p></section>
+    <section className="chunk p-4 text-center"><p className="font-bold">Your secret drawing challenge</p><h1 className="font-display text-4xl">{g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving subject…'}</h1><p className="font-bold">30 seconds. Draw your subject clearly. No letters!</p></section>
     <canvas ref={canvas} width={BACKING} height={BACKING} aria-label="Drawing canvas. Drag to draw your secret subject." className="chunk mx-auto aspect-square w-full max-w-[384px] touch-none bg-white" onPointerDown={e => {
       if (done || !restored.current || now >= g.view!.deadline) return;
       e.currentTarget.setPointerCapture(e.pointerId); drawing.current = true;

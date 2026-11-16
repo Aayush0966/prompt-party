@@ -12,8 +12,10 @@ export default function Guess({ g }: { g: GameApi }) {
   const gid = s.gallery[s.current];
   const img = gid ? g.images[gid] : undefined;
   const isMine = gid ? g.mine.includes(gid) : false;
+  const alreadyGuessed = s.guessed.includes(g.meId);
   const [pick, setPick] = useRoomDraft(`${s.code}_${s.round}_guess_${gid}`, s.gameId);
   const [imgError, setImgError] = useState(false);
+
   useEffect(() => {
     setImgError(false);
   }, [gid]);
@@ -37,7 +39,7 @@ export default function Guess({ g }: { g: GameApi }) {
   }
 
   const choose = (id: string) => {
-    if (pick || isMine || s.guessed.includes(g.meId)) return;
+    if (pick || isMine || alreadyGuessed) return;
     setPick(id);
     g.submitGuess(gid, id);
   };
@@ -79,17 +81,40 @@ export default function Guess({ g }: { g: GameApi }) {
         </div>
       </div>
 
-      {/* Sabotage: the original author and twist stay hidden until the reveal. */}
       <section className="flex flex-col gap-3 px-4 pb-4">
-        {isMine ? (
+        {s.mode === 'draw' ? (
+          <>
+            <h2 className="text-center font-display text-3xl">What were they trying to draw?</h2>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {s.choices.map((subject) => (
+                <Button
+                  key={subject}
+                  tone={pick === subject ? 'sun' : 'white'}
+                  disabled={isMine || !!pick || alreadyGuessed}
+                  onClick={() => choose(subject)}
+                  className={cx('disabled:opacity-100', pick === subject && 'scale-[1.04] ring-4 ring-white')}
+                >
+                  {subject}
+                </Button>
+              ))}
+            </div>
+            <p className="text-center text-base font-extrabold" aria-live="polite">
+              {isMine
+                ? 'You drew this one. Keep the subject secret while everyone chooses!'
+                : pick || alreadyGuessed
+                  ? 'Locked in. Waiting for the others.'
+                  : 'Tap a subject to lock in your guess. Faster guesses score more.'}
+            </p>
+          </>
+        ) : isMine ? (
           <p className="chunk px-4 py-4 text-center text-lg font-extrabold">
-            {s.mode === 'sabotage' ? 'You sabotaged this one. Keep a straight face!' : s.mode === 'draw' ? 'You drew this one. Keep the subject secret!' : 'You wrote this one. Stay quiet while everyone else guesses.'}
+            {s.mode === 'sabotage' ? 'You sabotaged this one. Keep a straight face!' : 'You wrote this one. Stay quiet while everyone else guesses.'}
           </p>
         ) : (
           <>
-            <h2 className="text-center font-display text-3xl">{s.mode === 'sabotage' ? "Who added the twist?" : s.mode === 'draw' ? "What were they trying to draw?" : "Who wrote this prompt?"}</h2>
+            <h2 className="text-center font-display text-3xl">{s.mode === 'sabotage' ? 'Who added the twist?' : 'Who wrote this prompt?'}</h2>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {s.mode === 'draw' ? s.choices.map(subject => <Button key={subject} tone={pick === subject ? 'sun' : 'white'} disabled={!!pick} onClick={() => choose(subject)}>{subject}</Button>) : options.map((p: any) => (
+              {options.map((p: any) => (
                 <button
                   key={p.id}
                   type="button"

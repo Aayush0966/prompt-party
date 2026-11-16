@@ -81,7 +81,17 @@ test('Classic runs as a Gartic Phone chain: 3 players produce 3 albums with prom
       assert.equal(new Set([album.steps[0].playerId, album.steps[2].playerId, album.steps[4].playerId]).size, 3);
     }
 
-    // Reveal -> Final directly
+    // Reveal has no timer and steps through albums one by one before Final
+    assert.equal(f.engine.snapshot().duration, 0);
+    assert.equal(f.engine.snapshot().current, 0);
+    await f.advance(500000);
+    assert.equal(f.engine.snapshot().phase, 'reveal', 'reveal does not auto-redirect on a timer');
+    f.engine.skip();
+    assert.equal(f.engine.snapshot().phase, 'reveal');
+    assert.equal(f.engine.snapshot().current, 1);
+    f.engine.skip();
+    assert.equal(f.engine.snapshot().phase, 'reveal');
+    assert.equal(f.engine.snapshot().current, 2);
     f.engine.skip();
     assert.equal(f.engine.snapshot().phase, 'final');
     f.engine.reset();
@@ -185,7 +195,7 @@ test('Drawing uses real sketch input, private subjects, four choices and correct
   const f = fixture('draw');
   try {
     f.engine.start();
-    assert.equal(f.engine.snapshot().duration, 20000);
+    assert.equal(f.engine.snapshot().duration, 30000);
     assert.equal(new Set(f.ids.map(id => f.secret(id).word)).size, 3);
     f.engine.sketch('p0', 'invalid');
     f.engine.prompt('p0', 'cheat');
@@ -283,7 +293,7 @@ test('Timeouts auto-complete submissions and reconnect replays private state', a
         f.engine.leave('p1'); f.engine.hello('p1', 'again');
         assert.ok(f.messages.slice(before).some(m => m.t === 'private' && m.to === 'p1'));
       }
-      await f.advance(mode === 'draw' ? 22500 : 62500);
+      await f.advance(mode === 'draw' ? 32500 : 62500);
       if (mode === 'sabotage') { assert.equal(f.engine.snapshot().phase, 'sabotage'); await f.advance(27500); }
       await f.advance(900);
       if (mode === 'classic') {

@@ -117,6 +117,16 @@ test('Classic runs as a Gartic Phone chain: 3 players produce 3 albums with prom
       assert.equal(new Set([album.steps[0].playerId, album.steps[2].playerId, album.steps[4].playerId]).size, 3);
     }
 
+    assert.equal(f.engine.snapshot().duration, 0);
+    assert.equal(f.engine.snapshot().current, 0);
+    await f.advance(500000);
+    assert.equal(f.engine.snapshot().phase, 'reveal');
+    f.engine.skip();
+    assert.equal(f.engine.snapshot().phase, 'reveal');
+    assert.equal(f.engine.snapshot().current, 1);
+    f.engine.skip();
+    assert.equal(f.engine.snapshot().phase, 'reveal');
+    assert.equal(f.engine.snapshot().current, 2);
     f.engine.skip();
     assert.equal(f.engine.snapshot().phase, 'final');
     f.engine.reset();
@@ -199,7 +209,7 @@ test('Drawing uses real sketch input, private subjects, four choices and correct
   const f = fixture('draw');
   try {
     f.engine.start();
-    assert.equal(f.engine.snapshot().duration, 20000);
+    assert.equal(f.engine.snapshot().duration, 30000);
     assert.equal(new Set(f.ids.map(id => f.secret(id).word)).size, 3);
     f.engine.sketch('p0', 'invalid');
     f.engine.prompt('p0', 'cheat');
@@ -298,7 +308,7 @@ test('Timeouts auto-complete submissions and reconnect replays private state', a
         f.engine.leave('p1'); f.engine.hello('p1', 'again');
         assert.ok(f.messages.slice(before).some(m => m.t === 'private' && m.to === 'p1'));
       }
-      await f.advance(mode === 'draw' ? 22500 : 62500);
+      await f.advance(mode === 'draw' ? 32500 : 62500);
       if (mode === 'sabotage') { assert.equal(f.engine.snapshot().phase, 'sabotage'); await f.advance(27500); }
       await f.advance(900);
       if (mode === 'classic') {
@@ -413,8 +423,15 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
     await c.advance(900);
     const revealHtml = render('Reveal', api(c));
     assert.ok(revealHtml.includes('The Chain Reveal'));
+    assert.ok(revealHtml.includes('Album 1 of 3'));
+    assert.ok(revealHtml.includes('1 / 6 steps'));
     assert.ok(revealHtml.includes('Prompt'));
-    assert.ok(revealHtml.includes('Description'));
+    assert.ok(!revealHtml.includes('Description'));
+    assert.ok(!revealHtml.includes('role="timer"'));
+    c.engine.skip();
+    assert.ok(render('Reveal', api(c)).includes('Album 2 of 3'));
+    c.engine.skip();
+    assert.ok(render('Reveal', api(c)).includes('Album 3 of 3'));
     c.engine.skip();
     const finalHtml = render('Final', api(c));
     assert.ok(finalHtml.includes('What a chain!'));
@@ -432,9 +449,18 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
   } finally { f.restore(); }
   const d = fixture('draw');
   try {
-    d.engine.start(); assert.ok(render('Draw', api(d)).includes('<canvas'));
+    d.engine.start();
+    const drawHtml = render('Draw', api(d));
+    assert.ok(drawHtml.includes('<canvas'));
+    assert.ok(drawHtml.includes('30 seconds'));
     d.ids.forEach(id => d.engine.sketch(id, sketch)); await d.advance(900);
-    assert.ok(render('Guess', api(d)).includes('What were they trying to draw?'));
+    const s = d.engine.snapshot();
+    const guesserHtml = render('Guess', api(d));
+    assert.ok(guesserHtml.includes('What were they trying to draw?'));
+    s.choices.forEach((choice) => assert.ok(guesserHtml.includes(choice)));
+    const drawerHtml = render('Guess', { ...api(d), mine: [s.gallery[s.current]] });
+    assert.ok(drawerHtml.includes('What were they trying to draw?'));
+    s.choices.forEach((choice) => assert.ok(drawerHtml.includes(choice)));
     d.engine.skip(); assert.ok(render('Reveal', api(d)).includes('Drawn by'));
   } finally { d.restore(); }
   const i = fixture('impostor');
@@ -487,6 +513,8 @@ test('Host refresh restores every timed phase, images and secrets without resett
         await f.advance(900);
         assert.equal(current.snapshot().phase, 'reveal');
         await refresh();
+        current.skip();
+        current.skip();
         current.skip();
         assert.equal(current.snapshot().phase, 'final');
         continue;
