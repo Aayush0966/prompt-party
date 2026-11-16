@@ -1,6 +1,10 @@
 export type GameMode = 'classic' | 'sabotage' | 'draw' | 'impostor';
 export interface PrivateRound { round: number; word?: string; prompts?: { owner: string; prompt: string }[] }
 
+// Why image generation failed, when it failed: the daily free allocation is
+// used up ('limit-reached'), or the provider is down ('ai-unavailable').
+export type GenFailureKind = 'limit-reached' | 'ai-unavailable';
+
 export type Phase = 'lobby' | 'sabotage' | 'discuss' | 'vote' | 'write' | 'generating' | 'guess' | 'reveal' | 'scores' | 'final';
 
 export type AlbumStepKind = 'prompt' | 'image' | 'description';
@@ -76,6 +80,6 @@ export interface GameState {
   genDone: number;
   genTotal: number;
   genError: string;
-  demo: boolean;
+  genErrorKind: '' | GenFailureKind;
   rev: number;
 }

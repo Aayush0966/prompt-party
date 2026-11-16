@@ -362,6 +362,11 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
     assert.ok(errHtml.includes('AI unavailable. Try again.'));
     assert.ok(errHtml.includes('Retry'));
     assert.ok(!errHtml.includes('demo art'));
+    g.view.state = { ...f.engine.snapshot(), phase: 'generating', genError: 'AI image generation limit reached for today. You can play again tomorrow.', genErrorKind: 'limit-reached' };
+    const limitHtml = renderToStaticMarkup(React.createElement(module.exports.default));
+    assert.ok(limitHtml.includes('Daily limit reached'));
+    assert.ok(limitHtml.includes('AI image generation limit reached for today. You can play again tomorrow.'));
+    assert.ok(limitHtml.includes('Retry'));
     g = { ...g, view: null, inviteCode: 'ABCD' };
     const html = renderToStaticMarkup(React.createElement(module.exports.default));
     assert.ok(html.includes('Join room ABCD')); assert.ok(html.includes('Your nickname'));

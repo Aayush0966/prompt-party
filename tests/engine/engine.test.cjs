@@ -501,8 +501,8 @@ test('Failed generation shows a clear error and supports retryGeneration', async
     await f.advance(50);
     const s = f.engine.snapshot();
     assert.equal(s.phase, 'generating');
-    assert.equal(s.demo, false);
-    assert.equal(s.genError, 'Too many requests. Try again in a minute.');
+    assert.equal(s.genError, "AI image generation isn't available right now. Please try again later.");
+    assert.equal(s.genErrorKind, 'ai-unavailable');
     assert.equal(s.albums.every((a) => a.steps.length === 0), true);
 
     failOnce = false;
@@ -512,8 +512,26 @@ test('Failed generation shows a clear error and supports retryGeneration', async
     assert.equal(after.phase, 'write');
     assert.equal(after.round, 2);
     assert.equal(after.genError, '');
-    assert.equal(after.demo, false);
+    assert.equal(after.genErrorKind, '');
     assert.equal(after.albums.every((a) => a.steps.length === 2), true);
+  } finally { f.restore(); }
+});
+
+test('Daily limit failure shows the limit message, not a generic outage', async () => {
+  const f = fixture('classic');
+  global.fetch = async (_url, init) => {
+    f.requests.push(JSON.parse(init.body));
+    return { ok: false, status: 429, json: async () => ({ error: 'limit-reached' }) };
+  };
+  try {
+    f.engine.start();
+    f.ids.forEach((id) => f.engine.prompt(id, `${id} dragon`));
+    await f.advance(50);
+    const s = f.engine.snapshot();
+    assert.equal(s.phase, 'generating');
+    assert.equal(s.genError, 'AI image generation limit reached for today. You can play again tomorrow.');
+    assert.equal(s.genErrorKind, 'limit-reached');
+    assert.equal(s.albums.every((a) => a.steps.length === 0), true);
   } finally { f.restore(); }
 });
 

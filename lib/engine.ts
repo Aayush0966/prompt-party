@@ -1,4 +1,4 @@
-import type { Album, GameMode, GameState, Phase, Player, PrivateRound, RevealData, RevealGuess } from './types';
+import type { Album, GameMode, GameState, GenFailureKind, Phase, Player, PrivateRound, RevealData, RevealGuess } from './types';
 import { createAlbums, dealAlbums, heldAlbumImage, snapshotAlbums } from './albums';
 import { DRAW_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECTS, TWISTS, WORD_PAIRS, enhanceClassicPrompt, similarSubjects } from './modes';
 import { pickChallenges } from './challenges';
@@ -23,7 +23,7 @@ const SAVED_FIELDS = [
   'impostorResult', 'albums', 'heldAlbums', 'drafts', 'round', 'challenges',
   'endsAt', 'duration', 'rev', 'participants', 'prompts', 'submitted',
   'gallery', 'images', 'creators', 'current', 'guesses', 'guessStart',
-  'reveal', 'roundStartScores', 'roundDelta', 'genDone', 'genTotal', 'demo',
+  'reveal', 'roundStartScores', 'roundDelta', 'genDone', 'genTotal',
 ] as const;
 
 const FALLBACK_PROMPTS = [
@@ -36,6 +36,22 @@ const FALLBACK_PROMPTS = [
   'a confused cactus learning to dance',
   'a heroic paperclip saving the day',
 ];
+
+// Image generation can only fail in two honest ways: the daily free
+// allocation is used up, or the provider is down. The kind travels on the
+// thrown error so the game can show the right message for each case.
+const GEN_ERROR_COPY: Record<GenFailureKind, string> = {
+  'limit-reached': 'AI image generation limit reached for today. You can play again tomorrow.',
+  'ai-unavailable': "AI image generation isn't available right now. Please try again later.",
+};
+
+function genFailureOf(err: unknown): { kind: GenFailureKind; message: string } {
+  if (err instanceof Error) {
+    const kind = (err as Error & { kind?: unknown }).kind;
+    if (kind === 'limit-reached' || kind === 'ai-unavailable') return { kind, message: err.message };
+  }
+  return { kind: 'ai-unavailable', message: GEN_ERROR_COPY['ai-unavailable'] };
+}
 
 interface Entry {
   id: string;
@@ -103,7 +119,7 @@ export class HostEngine {
   private genDone = 0;
   private genTotal = 0;
   private genError = '';
-  private demo = false;
+  private genErrorKind: GenFailureKind | '' = '';
   private destroyed = false;
   private resending = false;
   private genToken = 0;
@@ -249,7 +265,7 @@ export class HostEngine {
       genDone: this.genDone,
       genTotal: this.genTotal,
       genError: this.genError,
-      demo: this.demo,
+      genErrorKind: this.genErrorKind,
       rev: this.rev,
     };
   }
@@ -477,10 +493,10 @@ export class HostEngine {
     this.reveal = null;
     this.roundDelta = {};
     this.roundStartScores = {};
-    this.demo = false;
     this.genDone = 0;
     this.genTotal = 0;
     this.genError = '';
+    this.genErrorKind = '';
     this.secrets = {};
     this.sketches = {};
     this.sabotages = {};
@@ -523,6 +539,7 @@ export class HostEngine {
     this.pregen.clear();
     this.genResults.clear();
     this.genError = '';
+    this.genErrorKind = '';
     if (this.mode === 'classic') this.startClassicReveal();
     else this.finishRound();
   }
@@ -530,6 +547,7 @@ export class HostEngine {
   retryGeneration() {
     if (this.phase !== 'generating') return;
     this.genError = '';
+    this.genErrorKind = '';
     void this.runGeneration();
   }
 
@@ -567,6 +585,7 @@ export class HostEngine {
     this.genDone = 0;
     this.genTotal = 0;
     this.genError = '';
+    this.genErrorKind = '';
     this.pregen.clear();
     this.genResults.clear();
     this.participants = online;
@@ -681,7 +700,11 @@ export class HostEngine {
       });
       const json = await res.json().catch(() => null);
       if (res.ok === false || !json?.image) {
-        throw new Error(json?.message || json?.error || `AI unavailable (HTTP ${res.status || 'error'}).`);
+        // The route answers 'limit-reached' when the daily free allocation is
+        // used up; anything else is a plain outage. Carry the kind on the
+        // error so the game shows the honest message for each case.
+        const kind: GenFailureKind = json?.error === 'limit-reached' ? 'limit-reached' : 'ai-unavailable';
+        throw Object.assign(new Error(GEN_ERROR_COPY[kind]), { kind });
       }
       const shrunk = await shrinkImage(json.image);
       if (!shrunk) throw new Error('Generated image could not be processed.');
@@ -750,7 +773,7 @@ export class HostEngine {
     this.duration = 0;
     this.genResults.clear();
     this.genError = '';
-    this.demo = false;
+    this.genErrorKind = '';
     await this.runGeneration();
   }
 
@@ -810,7 +833,7 @@ export class HostEngine {
     this.genTotal = jobs.length;
     this.genDone = jobs.filter((j) => this.genResults.has(j.id)).length;
     this.genError = '';
-    this.demo = false;
+    this.genErrorKind = '';
     this.emit();
     if (!jobs.length) {
       this.finishRound();
@@ -837,10 +860,8 @@ export class HostEngine {
           }
           return { ok: true as const, entry: { ...j, data } };
         } catch (err) {
-          return {
-            ok: false as const,
-            error: err instanceof Error ? err.message : 'Image generation is unavailable.',
-          };
+          const f = genFailureOf(err);
+          return { ok: false as const, error: f.message, kind: f.kind };
         }
       }),
     );
@@ -849,6 +870,7 @@ export class HostEngine {
     const failed = outcomes.find((o) => !o.ok);
     if (failed && !failed.ok) {
       this.genError = failed.error;
+      this.genErrorKind = failed.kind;
       this.emit();
       return;
     }
@@ -907,7 +929,7 @@ export class HostEngine {
     this.genTotal = jobs.length;
     this.genDone = jobs.filter((j) => this.genResults.has(j.id)).length;
     this.genError = '';
-    this.demo = false;
+    this.genErrorKind = '';
     this.emit();
     if (!jobs.length) {
       this.dealOrReveal();
@@ -933,10 +955,8 @@ export class HostEngine {
           }
           return { ok: true as const, job: j, data };
         } catch (err) {
-          return {
-            ok: false as const,
-            error: err instanceof Error ? err.message : 'Image generation is unavailable.',
-          };
+          const f = genFailureOf(err);
+          return { ok: false as const, error: f.message, kind: f.kind };
         }
       }),
     );
@@ -945,6 +965,7 @@ export class HostEngine {
     const failed = outcomes.find((o) => !o.ok);
     if (failed && !failed.ok) {
       this.genError = failed.error;
+      this.genErrorKind = failed.kind;
       this.emit();
       return;
     }
@@ -1018,6 +1039,7 @@ export class HostEngine {
     this.genDone = 0;
     this.genTotal = 0;
     this.genError = '';
+    this.genErrorKind = '';
     this.pregen.clear();
     this.genResults.clear();
     this.phase = 'write';
