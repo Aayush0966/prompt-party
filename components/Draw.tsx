@@ -103,6 +103,6 @@ export default function Draw({ g }: { g: GameApi }) {
       <Button small disabled={done} onClick={() => { clear(); save(); }}>Clear</Button>
     </div>
     <Button tone="mint" disabled={done} onClick={submit}>{done ? 'Doodle locked in' : 'Finish doodle'}</Button>
-    <p className="text-center font-bold">{s.submitted.length} of {s.players.filter(p => p.online).length} ready. The AI will turn your sketch into a realistic image.</p>
+    <p className="text-center font-bold">{s.submitted.length} of {s.players.filter(p => p.online).length} ready. The AI will turn your sketch into a vague, realistic image.</p>
   </div>;
 }

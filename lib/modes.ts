@@ -19,8 +19,8 @@ export const MODES: Record<GameMode, { name: string; icon: string; description: 
   draw: {
     name: 'Draw Bad, AI Ruins It',
     icon: '✏️',
-    description: '30 seconds to doodle. AI makes it realistic.',
-    rules: '3 rounds. Draw your secret subject in 30 seconds. AI enhances your sketch into a realistic image without knowing the word. Guess each subject for 100–150 points. A drawing nobody guesses earns 100.',
+    description: '30 seconds to doodle. AI makes it vague and realistic.',
+    rules: '3 rounds. Draw your secret subject in 30 seconds. AI turns your sketch into a vague, realistic image without knowing the word, and all four guess options look alike. Guess each subject for 100–150 points. A drawing nobody guesses earns 100.',
   },
   impostor: {
     name: 'The Impostor',
@@ -45,16 +45,111 @@ export const SUBJECT_GROUPS: { category: string; items: string[] }[] = [
 
 export const SUBJECTS: string[] = SUBJECT_GROUPS.flatMap((g) => g.items);
 
+// Tight lookalike clusters for the Draw Bad MCQ.
+//
+// The old picker took 3 random subjects from the answer's broad category
+// (e.g. any animal for a cat). That made 3 options common / plausible for
+// the picture and 1 odd one out — and the odd one was the answer about as
+// often as it was a decoy, so "pick the odd one" became a tell and a trap.
+//
+// Every cluster below is a set of subjects that share a silhouette /
+// shape, a habitat or function, and a similar level of familiarity, so a
+// vague picture of one could plausibly be any of them. similarSubjects
+// now draws ALL distractors from a single cluster containing the answer:
+// all 4 options are similar to each other and equally common, so no
+// option stands out as the odd one and oddness alone gives nothing away.
+export const SUBJECT_CLUSTERS: string[][] = [
+  // animals — small furry land animals / big land animals / winged / shore / water
+  ['cat', 'dog', 'monkey', 'hedgehog'],
+  ['elephant', 'giraffe', 'llama', 'dinosaur'],
+  ['penguin', 'owl', 'bat', 'butterfly'],
+  ['octopus', 'crab', 'snail', 'turtle'],
+  ['shark', 'frog', 'turtle', 'crab'],
+  ['frog', 'snail', 'hedgehog', 'turtle'],
+  // food — savoury meals / sweet desserts / round sliced foods / small snacks
+  ['pizza', 'hamburger', 'taco', 'sushi'],
+  ['cake', 'cupcake', 'donut', 'ice cream cone'],
+  ['watermelon', 'pizza', 'cake', 'donut'],
+  ['banana', 'watermelon', 'popcorn', 'pretzel'],
+  ['cupcake', 'donut', 'pretzel', 'popcorn'],
+  // vehicles — air / wheeled land / large long transport
+  ['rocket', 'helicopter', 'hot air balloon', 'spaceship'],
+  ['bicycle', 'skateboard', 'tractor', 'school bus'],
+  ['pirate ship', 'submarine', 'train', 'school bus'],
+  ['train', 'school bus', 'tractor', 'pirate ship'],
+  // fantasy — large magical creatures / spooky figures / floating beings / scary creatures / buildings
+  ['dragon', 'unicorn', 'monster', 'dinosaur'],
+  ['wizard', 'witch', 'vampire', 'ghost'],
+  ['mermaid', 'fairy', 'ghost', 'alien'],
+  ['zombie', 'monster', 'vampire', 'alien'],
+  ['castle', 'haunted house', 'treehouse', 'library'],
+  // nature — tall plants / tall outdoor landmarks / upright garden shapes / sky & water scenes
+  ['cactus', 'tree', 'palm tree', 'sunflower'],
+  ['volcano', 'mountain', 'lighthouse', 'snowman'],
+  ['snowman', 'mushroom', 'cactus', 'sunflower'],
+  ['rainbow', 'lightning cloud', 'waterfall', 'mountain'],
+  ['sunflower', 'mushroom', 'palm tree', 'tree'],
+  // objects — canopy on a stem / everyday household / indoor fixtures / personal items / round-faced items
+  ['umbrella', 'lamp', 'mushroom', 'sunflower'],
+  ['guitar', 'backpack', 'chair', 'lamp'],
+  ['toilet', 'chair', 'lamp', 'teapot'],
+  ['crown', 'sunglasses', 'key', 'backpack'],
+  ['clock', 'mirror', 'lamp', 'sunglasses'],
+  // people — costumed figures / hat-wearing roles / colourful figures / covered-face figures
+  ['pirate', 'astronaut', 'superhero', 'robot'],
+  ['chef', 'farmer', 'detective', 'king'],
+  ['clown', 'santa', 'ballerina', 'superhero'],
+  ['ninja', 'detective', 'robot', 'astronaut'],
+  // places — small shelters / public attractions / tall structures
+  ['igloo', 'tent', 'treehouse', 'haunted house'],
+  ['aquarium', 'library', 'circus', 'amusement park'],
+  ['windmill', 'lighthouse', 'castle', 'treehouse'],
+];
+
 export function similarSubjects(subject: string, n: number): string[] {
+  const clusters = SUBJECT_CLUSTERS.filter((c) => c.includes(subject));
+  if (!clusters.length) {
+    // Unknown subject: any distinct subjects will do.
+    return shuffle(SUBJECTS.filter((s) => s !== subject)).slice(0, n);
+  }
+  // Pick one cluster, then take every distractor from that same cluster so
+  // the 4 options are mutually similar — never a mix from different clusters.
+  const cluster = shuffle(clusters)[0];
+  const fromCluster = shuffle(cluster.filter((s) => s !== subject));
+  if (fromCluster.length >= n) return fromCluster.slice(0, n);
+  // Cluster too small (should not happen — every cluster has 4+ members):
+  // top up first from other clusters containing the subject, then its broad
+  // group, then any subject, keeping the closest matches first.
+  const seen = new Set([subject, ...fromCluster]);
+  const topUp = (pool: string[]) => {
+    for (const s of shuffle(pool)) {
+      if (fromCluster.length >= n) break;
+      if (!seen.has(s)) {
+        seen.add(s);
+        fromCluster.push(s);
+      }
+    }
+  };
+  topUp(clusters.flatMap((c) => c));
   const group = SUBJECT_GROUPS.find((g) => g.items.includes(subject));
-  const same = shuffle((group?.items ?? []).filter((s) => s !== subject));
-  const others = shuffle(SUBJECTS.filter((s) => s !== subject && !group?.items.includes(s)));
-  return [...same, ...others].slice(0, n);
+  if (group) topUp(group.items);
+  topUp(SUBJECTS);
+  return fromCluster.slice(0, n);
 }
 
-// Keep the prompt unaware of the secret subject so the AI enhances strictly from the drawing.
+// Keep the prompt unaware of the secret subject so the AI works strictly
+// from the drawing. Deliberately vague: the image must stay soft, hazy and
+// ambiguous enough that any of the lookalike MCQ options could fit it —
+// a sharp, highly detailed render would give the subject away on sight.
 export const DRAW_ENHANCE_PROMPT =
-  'Transform and enhance this rough hand-drawn sketch into a highly detailed, realistic real-world photograph. Preserve the exact layout, shapes, and subject of the drawing with natural lighting, realistic materials and textures, sharp focus, and true-to-life photography. No text, words, or labels.';
+  'Transform this rough hand-drawn sketch into a vague, realistic real-world photograph of whatever the drawing might be. Keep only the general shapes and layout of the sketch, but render it soft-focus, hazy and indistinct: distant, partially obscured, loosely detailed and ambiguous, with muted colours and a gentle blur, so the main subject is hard to make out and could plausibly be several similar things. Do not add defining details that give the subject away. No text, words, or labels.';
+
+// Same vague treatment for the no-sketch fallback in engine.ts, where the
+// subject is known (there is no drawing to work from) but the picture shown
+// to guessers must still not be a sharp, obvious render of it.
+export function vagueSubjectImagePrompt(subject: string): string {
+  return `A vague, realistic real-world photograph of ${subject}, soft-focus, hazy and indistinct, distant and partially obscured, loosely detailed and ambiguous, with muted colours and a gentle blur, so it is hard to make out. No text, words, or labels.`;
+}
 
 const CLASSIC_CREATIVE_DIRECTIONS = [
   'creatively reimagined with inventive background details, expressive character personality and pose, warm cinematic lighting, rich textures, and lively visual storytelling',
