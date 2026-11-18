@@ -196,7 +196,13 @@ structure, and confetti finish. Classic retains the rules and scoring above.
 - **Draw Bad, AI Ruins It:** each player receives a different secret subject as
   their drawing challenge. Draw on the touch/mouse/pen canvas in 20 seconds, using
   colors, brush sizes, clear, and eraser. The canvas submits automatically at the
-  deadline. Others choose the intended subject from four options. Correct guesses
+  deadline. The AI turns the sketch into a vague, realistic image — soft-focus,
+  hazy and indistinct, so the subject is hard to make out — without knowing the
+  word. Others choose the intended subject from four options, and all four are
+  drawn from a single hand-curated lookalike cluster in `lib/modes.ts`
+  (`SUBJECT_CLUSTERS`): subjects that share a silhouette, habitat or function
+  and a similar level of familiarity, so every option is equally plausible for
+  the vague picture and no option stands out as the odd one out. Correct guesses
   earn 100–150 points; an unguessed drawing earns its creator 100. Reveal shows
   the subject and original sketch beside the finished image. A player who draws
   nothing gets no picture when others did; if nobody draws at all, everyone

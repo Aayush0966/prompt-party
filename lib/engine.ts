@@ -1,6 +1,6 @@
 import type { Album, GameMode, GameState, Phase, Player, PrivateRound, RevealData, RevealGuess } from './types';
 import { createAlbums, dealAlbums, heldAlbumImage, snapshotAlbums } from './albums';
-import { DRAW_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECTS, TWISTS, WORD_PAIRS, enhanceClassicPrompt, similarSubjects } from './modes';
+import { DRAW_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECTS, TWISTS, WORD_PAIRS, enhanceClassicPrompt, similarSubjects, vagueSubjectImagePrompt } from './modes';
 import { pickChallenges } from './challenges';
 import { shrinkImage } from './image';
 import { shuffle, sleep, uid } from './util';
@@ -737,7 +737,7 @@ export class HostEngine {
     if (j.subject) {
       return j.sketch
         ? DRAW_ENHANCE_PROMPT
-        : `A realistic real-world photograph of ${j.subject}, natural lighting, sharp focus`;
+        : vagueSubjectImagePrompt(j.subject);
     }
     return j.prompt;
   }

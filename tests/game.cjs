@@ -858,22 +858,38 @@ test('Reset starts a new game id so old drafts cannot leak across games', () => 
   } finally { f.restore(); }
 });
 
-test('Draw mode has many unique subjects, similar MCQ distractors, and an enhance prompt unaware of the word', async () => {
-  const { SUBJECTS, SUBJECT_GROUPS, DRAW_ENHANCE_PROMPT, similarSubjects } = require('../lib/modes.ts');
+test('Draw mode has many unique subjects, similar MCQ distractors, and a vague enhance prompt unaware of the word', async () => {
+  const { SUBJECTS, SUBJECT_GROUPS, SUBJECT_CLUSTERS, DRAW_ENHANCE_PROMPT, similarSubjects, vagueSubjectImagePrompt } = require('../lib/modes.ts');
   assert.ok(SUBJECTS.length >= 80, `expected 80+ subjects, got ${SUBJECTS.length}`);
   assert.equal(new Set(SUBJECTS).size, SUBJECTS.length, 'subjects must be unique');
   for (const group of SUBJECT_GROUPS) {
     assert.ok(group.items.length >= 8, `group ${group.category} too small`);
-    for (const s of group.items.slice(0, 3)) {
+  }
+  for (const s of SUBJECTS) {
+    assert.ok(SUBJECT_CLUSTERS.some((c) => c.includes(s)), `${s} must belong to a lookalike cluster`);
+    for (let trial = 0; trial < 10; trial++) {
       const d = similarSubjects(s, 3);
       assert.equal(d.length, 3);
       assert.ok(!d.includes(s), 'distractors must not include the answer');
       assert.equal(new Set(d).size, 3, 'distractors must be distinct');
       assert.ok(d.every((x) => SUBJECTS.includes(x)));
-      assert.ok(d.filter((x) => group.items.includes(x)).length >= 2, 'most distractors should come from the same group');
+      const options = [s, ...d];
+      assert.ok(
+        SUBJECT_CLUSTERS.some((c) => options.every((x) => c.includes(x))),
+        `all 4 options for ${s} must share one lookalike cluster, got ${options.join(', ')}`,
+      );
     }
   }
+  for (const cluster of SUBJECT_CLUSTERS) {
+    assert.ok(cluster.length >= 4, 'every lookalike cluster needs at least 4 subjects');
+    assert.ok(cluster.every((x) => SUBJECTS.includes(x)), 'cluster members must be real subjects');
+  }
   assert.equal(similarSubjects('not-a-subject', 3).length, 3, 'unknown subject still gets distractors');
+  assert.ok(/vague/i.test(DRAW_ENHANCE_PROMPT), 'draw prompt must ask for a vague image');
+  assert.ok(/ambiguous|indistinct|blur|hazy|soft-focus|obscured/i.test(DRAW_ENHANCE_PROMPT), 'draw prompt must make the image ambiguous / indistinct');
+  assert.ok(!/sharp focus|highly detailed/i.test(DRAW_ENHANCE_PROMPT), 'draw prompt must not ask for a sharp, highly detailed image');
+  assert.ok(/vague/i.test(vagueSubjectImagePrompt('cat')), 'no-sketch fallback prompt must also be vague');
+  assert.ok(!/sharp focus/i.test(vagueSubjectImagePrompt('cat')), 'no-sketch fallback prompt must not ask for sharp focus');
   const f = fixture('draw');
   try {
     f.engine.start();
@@ -887,6 +903,10 @@ test('Draw mode has many unique subjects, similar MCQ distractors, and an enhanc
     assert.ok(f.requests.every((r) => secrets.every((word) => !r.prompt.toLowerCase().includes(word.toLowerCase()))));
     const s = f.engine.snapshot();
     assert.equal(new Set(s.choices).size, 4);
+    assert.ok(
+      SUBJECT_CLUSTERS.some((c) => s.choices.every((x) => c.includes(x))),
+      `snapshot choices must all share one lookalike cluster, got ${s.choices.join(', ')}`,
+    );
   } finally { f.restore(); }
 });
 
