@@ -52,7 +52,7 @@ export default function Lobby({ g }: { g: GameApi }) {
           column — room code + mode picker on the left, the seats beside
           them, so nothing has to squeeze or scroll on a desktop. On small
           screens it stacks and only the seat grid scrolls internally. */}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 lg:flex-row lg:gap-8">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto lg:flex-row lg:gap-8 lg:overflow-visible">
         <div className="flex shrink-0 flex-col gap-4 lg:w-[380px]">
           <section className="flex flex-col items-center gap-3 text-center lg:items-start lg:text-left">
             <p className="text-lg font-extrabold">Room code</p>
@@ -75,9 +75,9 @@ export default function Lobby({ g }: { g: GameApi }) {
           <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} />
         </div>
 
-        <section className="flex min-h-0 flex-1 flex-col gap-3" aria-label="Players">
+        <section className="flex flex-col gap-3 lg:min-h-0 lg:flex-1" aria-label="Players">
           <h2 className="font-display text-2xl">Players</h2>
-          <ul className="grid min-h-0 grid-cols-2 content-start gap-3 overflow-y-auto sm:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4">
+          <ul className="grid grid-cols-2 content-start gap-3 sm:grid-cols-4 lg:min-h-0 lg:grid-cols-3 lg:overflow-y-auto xl:grid-cols-4">
             {Array.from({ length: 8 }, (_, i) => {
               const p = s.players[i];
               return p ? (

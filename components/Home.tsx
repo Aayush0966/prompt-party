@@ -28,7 +28,8 @@ export default function Home({ g }: { g: GameApi }) {
   const steps = mode === 'classic' ? ['Write your own prompt', 'Describe the image you get', 'Watch the chain reveal'] : mode === 'draw' ? ['Draw a doodle', 'AI makes it clear', 'Guess the subject'] : mode === 'sabotage' ? ['Write to the theme', 'AI sabotages one image', 'Discuss & vote it out'] : ['Get a secret word', 'Make AI art', 'Find the impostor'];
 
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col justify-center gap-2 overflow-hidden px-4 py-2 sm:px-8 sm:py-3">
+    <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col overflow-y-auto px-4 py-2 sm:px-8 sm:py-3">
+      <div className="m-auto flex w-full flex-col gap-2">
       <header className="relative flex flex-col items-center gap-3 text-center">
         <span className="pointer-events-none absolute left-0 top-4 hidden -rotate-12 animate-floaty lg:block" aria-hidden><Avatar index={0} size={76} /></span>
         <span className="pointer-events-none absolute right-0 top-4 hidden rotate-12 animate-floaty lg:block" aria-hidden><Avatar index={2} size={76} /></span>
@@ -50,10 +51,10 @@ export default function Home({ g }: { g: GameApi }) {
 
       {g.error && <p role="alert" className="chunk animate-shake border-tomato bg-white p-4 font-bold">{g.error}</p>}
 
-      <div className="grid min-h-0 items-start gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+      <div className="grid shrink-0 items-start gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <section className="chunk flex min-w-0 flex-col gap-3 overflow-hidden p-3 sm:p-4" aria-labelledby="host-title">
           <header className="flex items-center gap-3"><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-[3px] border-ink bg-sun text-2xl" aria-hidden>👑</span><div><h2 id="host-title" className="font-display text-3xl">Host a party</h2><p className="text-sm font-bold text-ink/65">You pick the mode. Friends bring the chaos.</p></div></header>
-          <ModeSelect value={mode} onChange={setMode} />
+          <ModeSelect value={mode} onChange={setMode} hideRules />
           <Button tone="sun" disabled={!nameOk || g.busy} onClick={create} className="w-full">{g.busy && action === 'host' ? 'Creating your room…' : 'Create a room →'}</Button>
           {!nameOk && <p className="-mt-3 text-center text-xs font-bold text-ink/65">Enter your nickname above to get started.</p>}
         </section>
@@ -74,6 +75,7 @@ export default function Home({ g }: { g: GameApi }) {
         </aside>
       </div>
       <p className="text-center text-[11px] font-bold text-ink/65">One device each. One very questionable masterpiece at a time.</p>
+      </div>
     </div>
   );
 }

@@ -58,7 +58,7 @@ export default function Guess({ g }: { g: GameApi }) {
 
       <MiniBoard players={s.players} meId={g.meId} />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:items-start">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto lg:flex-row lg:items-start lg:overflow-visible">
       <div className="px-4 lg:flex-1">
         <div className="chunk relative mx-auto w-[min(100%,44dvh)] rotate-1 p-2 lg:w-[min(100%,56dvh)]">
           {img && !imgError ? (

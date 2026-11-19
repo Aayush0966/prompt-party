@@ -88,7 +88,7 @@ export default function Draw({ g }: { g: GameApi }) {
   };
   return <div className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3 lg:max-w-6xl">
     <header className="flex items-center justify-between"><RoundPips round={s.round} total={s.totalRounds} /><TimerRing deadline={g.view!.deadline} duration={s.duration} /></header>
-    <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:gap-x-6">
+    <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:gap-x-6 lg:overflow-visible">
     <section className="chunk p-4 text-center lg:col-start-1 lg:row-start-1"><p className="font-bold">Your secret drawing challenge</p><h1 className="font-display text-4xl">{g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving subject…'}</h1><p className="font-bold">30 seconds. Draw your subject clearly. No letters!</p></section>
     <div className="flex items-start justify-center lg:col-start-2 lg:row-span-2 lg:row-start-1">
     <canvas ref={canvas} width={BACKING} height={BACKING} aria-label="Drawing canvas. Drag to draw your secret subject." className="chunk mx-auto aspect-square w-[min(100%,384px,44dvh)] touch-none bg-white lg:w-[min(100%,58dvh)]" onPointerDown={e => {
