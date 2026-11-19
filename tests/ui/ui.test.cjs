@@ -152,9 +152,13 @@ test('App shell fits the viewport height and the page never scrolls', () => {
   const final = fs.readFileSync(path.join(root, 'components', 'Final.tsx'), 'utf8');
   assert.ok(final.includes('lg:flex-row') && final.includes('pt-12'), 'winner screen uses two columns and leaves room for the crowns');
   const scores = fs.readFileSync(path.join(root, 'components', 'Scores.tsx'), 'utf8');
-  assert.ok(scores.includes('lg:flex-row') && scores.includes('overflow-hidden'), 'scores screen puts controls beside the board without page scroll');
+  assert.ok(scores.includes('max-w-xl') && scores.includes('justify-center') && scores.includes('overflow-y-auto'), 'scores screen keeps the board centred with a height-bounded board area');
   const draw = fs.readFileSync(path.join(root, 'components', 'Draw.tsx'), 'utf8');
   assert.ok(draw.includes('lg:grid-cols-[340px_minmax(0,1fr)]'), 'draw screen puts subject/tools beside a bigger canvas on wide screens');
+  const revealSrc = fs.readFileSync(path.join(root, 'components', 'Reveal.tsx'), 'utf8');
+  assert.ok(revealSrc.includes('26dvh') && revealSrc.includes('flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto'), 'reveal bounds its middle so the Next button is never cropped');
+  const chainSrc = fs.readFileSync(path.join(root, 'components', 'ClassicReveal.tsx'), 'utf8');
+  assert.ok(chainSrc.includes('lg:grid-cols-[340px_minmax(0,1fr)]'), 'chain reveal puts the album header/nav in a side column on wide screens');
 });
 
 test('Host refresh restores every timed phase, images and secrets without resetting deadlines or scores', async () => {

@@ -205,9 +205,14 @@ the lobby puts the room code and mode picker beside the seat grid, the
 discussion screens put the party chat beside the pictures, the guessing
 screen puts the picture beside its answer options, the Classic describe
 step puts the picture beside the typing box, the drawing screen puts the
-subject and tools beside a bigger canvas, and the scores and winner
-screens put their controls in a column beside the leaderboard — so on a
-desktop nothing needs a page scrollbar and nothing is cropped. All modes use the
+subject and tools beside a bigger canvas, the winner screen puts its
+controls in a column beside the leaderboard, and the Classic chain
+reveal puts the album header and navigation in a side column beside
+the timeline — so on a desktop nothing needs a page scrollbar and
+nothing is cropped. The scores screen deliberately stays a centred
+single column (a leaderboard is a podium moment; a side column of
+controls floating in empty space looked broken), with its board area
+height-bounded instead. All modes use the
 same nickname-only rooms, player limits, host timer, leaderboard, three-round
 structure, and confetti finish. Classic retains the rules and scoring above.
 
