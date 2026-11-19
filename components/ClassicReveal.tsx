@@ -36,6 +36,7 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
   const allStepsVisible = totalSteps === 0 || shownCount >= totalSteps;
 
   const stepElsRef = useRef<(HTMLLIElement | null)[]>([]);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const loadSentinelRef = useRef<HTMLDivElement | null>(null);
   const pushedImgsRef = useRef<Set<string>>(new Set());
   const appliedScrollYRef = useRef(0);
@@ -43,21 +44,25 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
   const smoothFrameRef = useRef(0);
 
   // Start each album cleanly at the top without autoscrolling during the chain.
+  // Scrolling lives inside this screen's own bounded scroll area (the page
+  // itself never scrolls), so all scroll reads/writes go to that container.
   useEffect(() => {
     setHostCount(1);
     appliedScrollYRef.current = 0;
     targetScrollYRef.current = 0;
-    window.scrollTo(0, 0);
+    scrollRef.current?.scrollTo(0, 0);
   }, [safeIdx]);
 
   const readStepBounds = useCallback((): StepBounds[] => {
     const out: StepBounds[] = [];
-    const scrollY = window.scrollY;
+    const sc = scrollRef.current;
+    const scrollY = sc?.scrollTop ?? 0;
+    const containerTop = sc?.getBoundingClientRect().top ?? 0;
     for (let i = 0; i < shownCount; i++) {
       const el = stepElsRef.current[i];
       if (!el) continue;
       const rect = el.getBoundingClientRect();
-      out.push({ top: rect.top + scrollY, bottom: rect.bottom + scrollY });
+      out.push({ top: rect.top - containerTop + scrollY, bottom: rect.bottom - containerTop + scrollY });
     }
     return out;
   }, [shownCount]);
@@ -65,11 +70,13 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
   // Host only: reveal what fits in the host's current viewport, then load further steps only as the host scrolls down.
   useEffect(() => {
     if (!isHost || allStepsVisible) return;
+    const sc = scrollRef.current;
+    if (!sc) return;
     let raf = 0;
     const check = () => {
       const sentinel = loadSentinelRef.current;
       if (!sentinel) return;
-      if (sentinel.getBoundingClientRect().top <= window.innerHeight - REVEAL_BOTTOM_MARGIN_PX) {
+      if (sentinel.getBoundingClientRect().top <= sc.getBoundingClientRect().bottom - REVEAL_BOTTOM_MARGIN_PX) {
         setHostCount((prev) => Math.min(totalSteps, prev + 1));
       }
     };
@@ -78,11 +85,11 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
       window.cancelAnimationFrame(raf);
       raf = window.requestAnimationFrame(check);
     };
-    window.addEventListener('scroll', onScrollOrResize, { passive: true });
+    sc.addEventListener('scroll', onScrollOrResize, { passive: true });
     window.addEventListener('resize', onScrollOrResize, { passive: true });
     return () => {
       window.cancelAnimationFrame(raf);
-      window.removeEventListener('scroll', onScrollOrResize);
+      sc.removeEventListener('scroll', onScrollOrResize);
       window.removeEventListener('resize', onScrollOrResize);
     };
   }, [isHost, allStepsVisible, safeIdx, shownCount, totalSteps]);
@@ -122,13 +129,15 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
     if (!sendRevealView) return;
     const cur = stateRef.current;
     if (cur.shownCount < 1) return;
+    const sc = scrollRef.current;
+    if (!sc) return;
     sendRevealView(
       captureRevealScroll(
         cur.safeIdx,
         cur.shownCount,
-        window.scrollY,
-        window.innerHeight,
-        document.documentElement.scrollHeight,
+        sc.scrollTop,
+        sc.clientHeight,
+        sc.scrollHeight,
         cur.readStepBounds(),
         cur.allStepsVisible,
       ),
@@ -158,11 +167,12 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
         }, SCROLL_THROTTLE_MS);
       }
     };
-    window.addEventListener('scroll', onMove, { passive: true });
+    const sc = scrollRef.current;
+    sc?.addEventListener('scroll', onMove, { passive: true });
     window.addEventListener('resize', onMove, { passive: true });
     const heartbeat = setInterval(pushHostView, VIEW_HEARTBEAT_MS);
     return () => {
-      window.removeEventListener('scroll', onMove);
+      sc?.removeEventListener('scroll', onMove);
       window.removeEventListener('resize', onMove);
       clearTimeout(trailing);
       clearInterval(heartbeat);
@@ -181,41 +191,27 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
 
   useEffect(() => {
     if (isHost) return;
-    const docEl = document.documentElement;
-    const body = document.body;
-    docEl.classList.add('no-scrollbar');
-    body.classList.add('no-scrollbar');
-
-    const blockScrollEvent = (e: Event) => {
-      e.preventDefault();
-    };
-    const blockMiddleMouse = (e: MouseEvent) => {
-      if (e.button === 1) e.preventDefault();
-    };
+    // The page itself never scrolls, and the guest's scroll area is
+    // overflow-hidden, so the only lock needed is a guard that snaps the
+    // area back if anything scrolls it other than the mirror below.
+    // (Keyboard scroll keys are still blocked so focus can't move it.)
+    const sc = scrollRef.current;
     const blockKeys = (e: KeyboardEvent) => {
       if (SCROLL_BLOCK_KEYS.has(e.key)) e.preventDefault();
     };
     const guardUnexpectedScroll = () => {
-      if (Math.abs(window.scrollY - appliedScrollYRef.current) > 2) {
-        window.scrollTo(0, appliedScrollYRef.current);
+      if (sc && Math.abs(sc.scrollTop - appliedScrollYRef.current) > 2) {
+        sc.scrollTo(0, appliedScrollYRef.current);
       }
     };
 
-    window.addEventListener('wheel', blockScrollEvent, { passive: false });
-    window.addEventListener('touchmove', blockScrollEvent, { passive: false });
-    window.addEventListener('mousedown', blockMiddleMouse, { passive: false });
     window.addEventListener('keydown', blockKeys);
-    window.addEventListener('scroll', guardUnexpectedScroll, { passive: true });
+    sc?.addEventListener('scroll', guardUnexpectedScroll, { passive: true });
 
     return () => {
-      docEl.classList.remove('no-scrollbar');
-      body.classList.remove('no-scrollbar');
       window.cancelAnimationFrame(smoothFrameRef.current);
-      window.removeEventListener('wheel', blockScrollEvent);
-      window.removeEventListener('touchmove', blockScrollEvent);
-      window.removeEventListener('mousedown', blockMiddleMouse);
       window.removeEventListener('keydown', blockKeys);
-      window.removeEventListener('scroll', guardUnexpectedScroll);
+      sc?.removeEventListener('scroll', guardUnexpectedScroll);
     };
   }, [isHost]);
 
@@ -223,10 +219,12 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
     if (isHost || !rv || rv.album !== safeIdx) return;
 
     const applyTarget = () => {
+      const sc = scrollRef.current;
+      if (!sc) return;
       targetScrollYRef.current = computeGuestScrollY(
         rv,
-        window.innerHeight,
-        document.documentElement.scrollHeight,
+        sc.clientHeight,
+        sc.scrollHeight,
         readStepBounds(),
         allStepsVisible,
       );
@@ -234,19 +232,19 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
       window.cancelAnimationFrame(smoothFrameRef.current);
 
       const step = () => {
-        const current = window.scrollY;
+        const current = sc.scrollTop;
         const target = targetScrollYRef.current;
         const diff = target - current;
         if (reduced || Math.abs(diff) <= 1.5) {
           const snapped = Math.round(target);
           appliedScrollYRef.current = snapped;
-          window.scrollTo(0, snapped);
+          sc.scrollTo(0, snapped);
           return;
         }
         const next = Math.round(current + diff * 0.35);
         const moved = next === current ? current + Math.sign(diff) : next;
         appliedScrollYRef.current = moved;
-        window.scrollTo(0, moved);
+        sc.scrollTo(0, moved);
         smoothFrameRef.current = window.requestAnimationFrame(step);
       };
       smoothFrameRef.current = window.requestAnimationFrame(step);
@@ -264,7 +262,7 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
     return (
       <div
         className={cx(
-          'mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center gap-5 px-4 py-8 text-center',
+          'mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col items-center justify-center gap-5 overflow-hidden px-4 py-4 text-center',
           !isHost && 'pointer-events-none select-none',
         )}
       >
@@ -315,7 +313,7 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
     <div
       aria-disabled={!isHost || undefined}
       className={cx(
-        'mx-auto flex w-full max-w-2xl flex-1 flex-col gap-5 px-4 py-4',
+        'mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-4 overflow-hidden px-4 py-4',
         !isHost && 'pointer-events-none select-none',
       )}
     >
@@ -372,9 +370,13 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
         </nav>
       </header>
 
+      <div
+        ref={scrollRef}
+        className={cx('no-scrollbar min-h-0 flex-1', isHost ? 'overflow-y-auto' : 'overflow-hidden')}
+      >
       <section
         key={album.id}
-        className="flex flex-1 flex-col gap-4"
+        className="flex flex-col gap-4"
         aria-label={`${origin?.name ?? 'Player'}'s album`}
       >
         <div className="chunk -rotate-1 flex flex-wrap items-center justify-between gap-3 bg-sun px-4 py-3 shadow-chunk-sm sm:px-5">
@@ -511,7 +513,7 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
         </ol>
 
         {!allStepsVisible && (
-          <div ref={loadSentinelRef} className="flex flex-col items-center pb-[28vh] pt-2 text-center">
+          <div ref={loadSentinelRef} className="flex flex-col items-center pb-[16dvh] pt-2 text-center">
             <div className="chunk inline-flex items-center gap-2.5 bg-white/95 px-4 py-2.5 text-sm font-extrabold shadow-chunk-sm">
               {isHost ? (
                 <span>↓ Scroll down to reveal step {shownCount + 1} of {totalSteps}</span>
@@ -525,8 +527,9 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
           </div>
         )}
       </section>
+      </div>
 
-      <footer className="chunk sticky bottom-3 z-20 mt-auto flex flex-wrap items-center justify-between gap-3 bg-white/95 p-3 sm:px-5">
+      <footer className="chunk z-20 flex flex-wrap items-center justify-between gap-3 bg-white/95 p-3 sm:px-5">
         {!isHost ? (
           <div className="flex w-full items-center justify-center gap-3 py-1 text-base font-extrabold" role="status" aria-live="polite">
             <Dots />

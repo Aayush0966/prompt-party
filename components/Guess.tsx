@@ -28,7 +28,7 @@ export default function Guess({ g }: { g: GameApi }) {
 
   if (!gid) {
     return (
-      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center gap-3 px-4 py-8 text-center">
+      <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col items-center justify-center gap-3 overflow-hidden px-4 py-4 text-center">
         <span className="text-5xl" aria-hidden>
           🎨
         </span>
@@ -45,7 +45,7 @@ export default function Guess({ g }: { g: GameApi }) {
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-3 py-3">
+    <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-3 overflow-hidden py-3">
       <header className="flex items-center justify-between gap-3 px-4">
         <div className="min-w-0">
           <p className="font-display text-2xl leading-none">

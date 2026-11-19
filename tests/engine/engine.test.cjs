@@ -258,13 +258,21 @@ test('Impostor conceals roles until voting, scores teams, picks a random imposto
   } finally { f.restore(); }
 });
 
-test('Impostor needs three players, ties mean survival, and the impostor is re-drawn every round', async () => {
-  // Two players can never work: the vote always ties 1-1, so the impostor
-  // always escapes. Starting with two is blocked outright.
+test('Impostor plays with two players, ties mean survival, and the impostor is re-drawn every round', async () => {
+  // Two players can play: if both vote, the vote ties 1-1, ties mean
+  // survival, and the impostor escapes — harsh, but a complete game.
   const two = fixture('impostor', 2);
   try {
     two.engine.start();
-    assert.equal(two.engine.snapshot().phase, 'lobby');
+    assert.equal(two.engine.snapshot().phase, 'write', 'impostor starts with two players');
+    two.ids.forEach(id => two.engine.prompt(id, 'mystery'));
+    await two.advance(900); two.engine.skip();
+    assert.equal(two.engine.snapshot().phase, 'vote');
+    two.engine.vote('p0', 'p1'); two.engine.vote('p1', 'p0');
+    const r2 = two.engine.snapshot().impostorResult;
+    assert.equal(r2.caught, false, 'a 1-1 tie lets the impostor survive');
+    assert.equal(r2.eliminated, null);
+    assert.equal(two.engine.snapshot().players.find(p => p.id === r2.impostor).score, 300);
   } finally { two.restore(); }
   const f = fixture('impostor', 3);
   try {
@@ -319,8 +327,8 @@ test('Room limits reject a ninth player and require two before starting', () => 
 });
 
 test('All new modes finish three rounds at their minimum and 8 players using only deadlines', async () => {
-  // Sabotage and Impostor need 3 players; Draw works with 2.
-  for (const mode of ['sabotage', 'draw', 'impostor']) for (const count of [mode === 'draw' ? 2 : 3, 8]) {
+  // Every mode's minimum is now 2 players.
+  for (const mode of ['sabotage', 'draw', 'impostor']) for (const count of [2, 8]) {
     const f = fixture(mode, count);
     try {
       f.engine.start();
@@ -351,20 +359,30 @@ test('Impostor chat accepts participant discussion only and limits message lengt
 test('A mode ends cleanly if fewer than its minimum players remain at the next round boundary', async () => {
   const f = fixture('sabotage', 3);
   try {
-    f.engine.start(); f.engine.leave('p1'); await f.advance(200000);
+    // Minimum is 2 now, so two of the three must leave before the game ends early.
+    f.engine.start(); f.engine.leave('p1'); f.engine.leave('p2'); await f.advance(200000);
     assert.equal(f.engine.snapshot().phase, 'final'); assert.equal(f.engine.snapshot().round, 1);
   } finally { f.restore(); }
 });
 
-test('Classic, Sabotage and Impostor need three players; Draw needs two', async () => {
-  for (const mode of ['classic', 'sabotage', 'impostor']) {
-    const f = fixture(mode, 2);
-    try { f.engine.start(); assert.equal(f.engine.snapshot().phase, 'lobby', `${mode}/2 players must not start`); } finally { f.restore(); }
+test('Every mode starts with two players and none starts with one', async () => {
+  for (const mode of ['classic', 'sabotage', 'draw', 'impostor']) {
+    const two = fixture(mode, 2);
+    try { two.engine.start(); assert.equal(two.engine.snapshot().phase, 'write', `${mode}/2 players must start`); } finally { two.restore(); }
+    const one = fixture(mode, 1);
+    try { one.engine.start(); assert.equal(one.engine.snapshot().phase, 'lobby', `${mode}/1 player must not start`); } finally { one.restore(); }
   }
-  const draw = fixture('draw', 2);
-  try { draw.engine.start(); assert.equal(draw.engine.snapshot().phase, 'write'); } finally { draw.restore(); }
-  const classic = fixture('classic', 3);
-  try { classic.engine.start(); assert.equal(classic.engine.snapshot().phase, 'write'); } finally { classic.restore(); }
+  // A two-player Classic chain also plays through: deadlines take it to
+  // the reveal, and the host steps through both albums to the final.
+  const classic = fixture('classic', 2);
+  try {
+    classic.engine.start();
+    await classic.advance(1000000);
+    assert.equal(classic.engine.snapshot().phase, 'reveal', 'classic/2 players reaches the reveal');
+    assert.equal(classic.engine.snapshot().albums.length, 2, 'classic/2 players produces 2 albums');
+    for (let i = 0; i < 10 && classic.engine.snapshot().phase !== 'final'; i++) classic.engine.skip();
+    assert.equal(classic.engine.snapshot().phase, 'final', 'classic/2 players finishes');
+  } finally { classic.restore(); }
 });
 
 test('Two saboteurs cannot curse the same victim', async () => {

@@ -22,7 +22,7 @@ export default function Generating({ g }: { g: GameApi }) {
   const pct = s.genTotal ? Math.round((s.genDone / s.genTotal) * 100) : 0;
 
   return (
-    <div className="mx-auto flex w-full max-w-lg flex-1 flex-col items-center justify-center gap-8 px-5 py-8 text-center">
+    <div className="mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col items-center justify-center gap-6 overflow-hidden px-5 py-4 text-center">
       <div className="relative h-36 w-36" aria-hidden>
         <div className="absolute inset-0 animate-spinner">
           {['bg-sun', 'bg-sky', 'bg-mint', 'bg-white'].map((c, i) => (

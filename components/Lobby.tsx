@@ -40,7 +40,7 @@ export default function Lobby({ g }: { g: GameApi }) {
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-4 py-4">
+    <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3">
       <header className="flex flex-wrap items-center justify-end gap-2">
         {g.isHost && <GpuStatus />}
         <span className="chunk rounded-full px-4 py-1.5 text-base font-extrabold shadow-chunk-sm">
@@ -54,7 +54,7 @@ export default function Lobby({ g }: { g: GameApi }) {
           {s.code.split('').map((ch, i) => (
             <span
               key={i}
-              className={`chunk flex h-[72px] w-[56px] animate-pop items-center justify-center font-display text-5xl sm:h-[92px] sm:w-[70px] sm:text-6xl ${TILE_COLORS[i]} ${TILE_ROT[i]}`}
+              className={`chunk flex h-14 w-12 animate-pop items-center justify-center font-display text-4xl sm:h-[72px] sm:w-14 sm:text-5xl ${TILE_COLORS[i]} ${TILE_ROT[i]}`}
               style={{ animationDelay: `${i * 90}ms` }}
             >
               {ch}
@@ -72,8 +72,8 @@ export default function Lobby({ g }: { g: GameApi }) {
         {Array.from({ length: 8 }, (_, i) => {
           const p = s.players[i];
           return p ? (
-            <li key={p.id} className={`chunk flex animate-pop flex-col items-center gap-2 px-2 py-4 ${p.online ? '' : 'opacity-50'}`}>
-              <Avatar index={p.avatar} size={68} className="animate-wiggle" />
+            <li key={p.id} className={`chunk flex animate-pop flex-col items-center gap-1 px-2 py-3 ${p.online ? '' : 'opacity-50'}`}>
+              <Avatar index={p.avatar} size={52} className="animate-wiggle" />
               <span className="max-w-full truncate text-lg font-extrabold">{p.name}</span>
               <span className="h-6 text-sm font-bold text-ink/70">
                 {!p.online ? 'Offline' : p.id === s.hostId ? 'Host' : p.id === g.meId ? 'You' : ''}
@@ -82,7 +82,7 @@ export default function Lobby({ g }: { g: GameApi }) {
           ) : (
             <li
               key={`empty-${i}`}
-              className="flex min-h-[148px] items-center justify-center rounded-3xl border-[3px] border-dashed border-ink/40 text-base font-bold text-ink/50"
+              className="flex min-h-[104px] items-center justify-center rounded-3xl border-[3px] border-dashed border-ink/40 text-base font-bold text-ink/50"
             >
               Open seat
             </li>
