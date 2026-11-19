@@ -146,6 +146,15 @@ export function AnimatedNumber({ value, duration = 900 }: { value: number; durat
   return <>{v}</>;
 }
 
+// Gallery columns follow the picture count: few players get big
+// pictures, a full room gets the dense grid. Used by the Sabotage
+// and Impostor galleries (discuss, vote and reveal).
+export function galleryColsClass(count: number): string {
+  if (count <= 4) return 'grid-cols-2';
+  if (count <= 6) return 'grid-cols-2 sm:grid-cols-3';
+  return 'grid-cols-2 sm:grid-cols-4';
+}
+
 export function MiniBoard({ players, meId }: { players: Player[]; meId: string }) {
   const sorted = [...players].sort((a, b) => b.score - a.score);
   return (
