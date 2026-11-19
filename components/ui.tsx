@@ -187,11 +187,13 @@ export function Leaderboard({
   delta = {},
   animate = true,
   meId,
+  columns = 1,
 }: {
   players: Player[];
   delta?: Record<string, number>;
   animate?: boolean;
   meId?: string;
+  columns?: 1 | 2;
 }) {
   const [stage, setStage] = useState(animate ? 0 : 1);
   useEffect(() => {
@@ -204,16 +206,19 @@ export function Leaderboard({
   const sorted = [...players].sort((a, b) => scoreOf(b) - scoreOf(a) || a.name.localeCompare(b.name));
   const max = Math.max(1, ...players.map(scoreOf));
 
+  const perCol = Math.ceil(sorted.length / columns);
   return (
-    <ol className="relative w-full shrink-0" style={{ height: sorted.length * ROW }}>
+    <ol className="relative w-full shrink-0" style={{ height: perCol * ROW }}>
       {players.map((p) => {
         const rank = sorted.findIndex((s) => s.id === p.id);
         const gained = delta[p.id] || 0;
+        const col = columns === 2 ? Math.floor(rank / perCol) : 0;
+        const localRank = columns === 2 ? rank % perCol : rank;
         return (
           <li
             key={p.id}
-            className="absolute left-0 right-0 transition-transform duration-700 ease-out"
-            style={{ transform: `translateY(${rank * ROW}px)`, height: ROW - 10 }}
+            className="absolute transition-transform duration-700 ease-out"
+            style={{ transform: `translateY(${localRank * ROW}px)`, height: ROW - 10, left: col ? 'calc(50% + 6px)' : 0, right: col ? 0 : columns === 2 ? 'calc(50% + 6px)' : 0 }}
           >
             <div className={cx('chunk relative flex h-full items-center gap-3 overflow-hidden px-3', p.id === meId && 'bg-sun')}>
               <div
