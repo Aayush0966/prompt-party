@@ -4,13 +4,19 @@
 
 html,
 body {
-  min-height: 100%;
+  height: 100%;
   background: #3db8ff;
 }
 
 body {
   font-family: var(--font-body), system-ui, sans-serif;
   color: #17141f;
+  /* The whole game is one screen: it always fits the viewport height and
+     never scrolls the page. Screens size themselves to 100dvh (see
+     components/Game.tsx); the one long view, the Classic album reveal,
+     scrolls inside its own bounded area instead. */
+  height: 100dvh;
+  overflow: hidden;
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
 }

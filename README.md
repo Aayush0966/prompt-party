@@ -187,7 +187,12 @@ different mode ends the current game and returns everyone to the lobby with
 that mode selected, and on the winner screen the host can pick the next
 game's mode before pressing Play again. Pressing Enter in a text box (prompt,
 description, twist, nickname) locks it in / submits it, just like the
-on-screen button; Shift+Enter still adds a new line in the prompt box. All modes use the
+on-screen button; Shift+Enter still adds a new line in the prompt box. Every
+mode is playable by 2–8 players. The app shell is exactly the viewport height
+(100dvh) and the page never scrolls: each screen fits itself to the visible
+height and reflows when the viewport changes; the one long view, the Classic
+album reveal, scrolls inside its own bounded area (guests still mirror the
+host's position inside that area). All modes use the
 same nickname-only rooms, player limits, host timer, leaderboard, three-round
 structure, and confetti finish. Classic retains the rules and scoring above.
 
@@ -245,9 +250,9 @@ Private words and prompt selections are delivered only to their intended screen,
 not included in public game snapshots. As with Classic, this is a trusted-friends
 browser-hosted game: targeted messages still travel over the room's shared
 Broadcast channel and can be inspected with developer tools. Keep the host tab open between games; refreshing it is supported.
-A game ends early if fewer than its mode's minimum players remain connected at
-a round boundary (3 for Classic/Sabotage/Impostor, 2 for Draw Bad); a drop below
-the minimum mid-round also ends the game once the round is in progress.
+Every mode plays with 2–8 players. A game ends early if fewer than 2 players
+remain connected at a round boundary; a drop below the minimum mid-round also
+ends the game once the round is in progress.
 
 ## Validation
 

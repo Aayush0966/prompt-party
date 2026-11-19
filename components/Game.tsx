@@ -67,13 +67,13 @@ export default function Game() {
 
   return (
     <main
-      className="relative min-h-[100dvh] overflow-x-hidden transition-colors duration-700"
+      className="relative h-[100dvh] overflow-hidden transition-colors duration-700"
       style={{ backgroundColor: BG[key] }}
     >
       <div className="dots pointer-events-none absolute inset-0" aria-hidden />
-      <div className="relative z-10 flex min-h-[100dvh] flex-col pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
+      <div className="relative z-10 flex h-full min-h-0 flex-col pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
         {s && !g.restoring && !g.closed && <RoomNav g={g} />}
-        <div key={screenKey} className="flex flex-1 animate-rise flex-col">
+        <div key={screenKey} className="flex min-h-0 flex-1 animate-rise flex-col overflow-hidden">
           {g.reconnecting && <p className="chunk mx-auto mt-3 max-w-lg px-4 py-3 text-center text-sm font-bold" role="status">The host is reconnecting. Hang tight — your room and scores are saved.</p>}
           {screen}
         </div>

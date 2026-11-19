@@ -108,6 +108,21 @@ test('Scores and winner screens offer the host a mode change; text boxes hint th
   assert.ok(sab.includes("e.key === 'Enter'"), 'twist box submits on Enter');
 });
 
+test('App shell fits the viewport height and the page never scrolls', () => {
+  const root = path.join(__dirname, '..', '..');
+  const game = fs.readFileSync(path.join(root, 'components', 'Game.tsx'), 'utf8');
+  assert.ok(game.includes('h-[100dvh]'), 'shell is exactly the viewport height');
+  assert.ok(game.includes('overflow-hidden'), 'shell clips overflow instead of scrolling');
+  assert.ok(!game.includes('min-h-[100dvh]'), 'shell must not grow past the viewport');
+  const css = fs.readFileSync(path.join(root, 'app', 'globals.css'), 'utf8');
+  assert.ok(/body\s*\{[^}]*overflow:\s*hidden/.test(css), 'body never scrolls');
+  const reveal = fs.readFileSync(path.join(root, 'components', 'ClassicReveal.tsx'), 'utf8');
+  assert.ok(!reveal.includes('window.scrollY'), 'classic reveal no longer scrolls the window');
+  assert.ok(reveal.includes('scrollRef'), 'classic reveal scrolls its own bounded area');
+  const modes = require('../../lib/modes.ts');
+  assert.ok(Object.values(modes.MIN_PLAYERS_BY_MODE).every((n) => n === 2), 'every mode starts with 2 players');
+});
+
 test('Host refresh restores every timed phase, images and secrets without resetting deadlines or scores', async () => {
   for (const mode of ['classic', 'sabotage', 'draw', 'impostor']) {
     const f = fixture(mode);
@@ -312,7 +327,7 @@ test('Realtime hook automatically rejoins player and host tabs after reload, pre
     await host.run(() => host.api.createRoom('Host', 'sabotage')); await tick();
     const code = host.api.view.state.code, hostId = host.api.meId;
     await player.run(() => player.api.joinRoom(code, 'Friend')); await tick();
-    // Sabotage needs three players (B7), so a third tab joins before start.
+    // Three tabs join before start (two would already be enough to start).
     await third.run(() => third.api.joinRoom(code, 'Third')); await tick();
     const playerId = player.api.meId;
     host.api.startGame(); await tick(); host.api.submitPrompt('dragon mansion'); player.api.submitPrompt('moon cafe'); third.api.submitPrompt('red boat'); await tick();

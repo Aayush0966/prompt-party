@@ -24,7 +24,7 @@ export default function Final({ g }: { g: GameApi }) {
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-1 flex-col items-center gap-6 px-4 py-6">
+    <div className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col items-center gap-4 overflow-hidden px-4 py-4">
       <Confetti />
       {s.round < s.totalRounds && (
         <p className="chunk p-3 font-bold">

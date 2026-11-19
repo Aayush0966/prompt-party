@@ -21,7 +21,7 @@ function RoundReveal({ g }: { g: GameApi }) {
   }, [r?.imgId]);
   if (!r) {
     return (
-      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center gap-3 px-4 py-8 text-center">
+      <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col items-center justify-center gap-3 overflow-hidden px-4 py-4 text-center">
         <div className="skeleton h-40 w-40 animate-shimmer rounded-2xl border-[3px] border-ink" aria-hidden />
         <h1 className="font-display text-3xl">The reveal isn’t ready yet…</h1>
         <p className="font-bold">Waiting for the host to show who fooled whom.</p>
@@ -33,7 +33,7 @@ function RoundReveal({ g }: { g: GameApi }) {
   const byId = (id: string) => s.players.find((p) => p.id === id);
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-3 py-3">
+    <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-3 overflow-hidden py-3">
       <header className="flex items-center justify-between gap-3 px-4">
         <p className="font-display text-2xl leading-none">
           Picture {s.current + 1} of {s.gallery.length}

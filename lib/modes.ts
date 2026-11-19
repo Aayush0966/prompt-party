@@ -1,20 +1,20 @@
 import type { GameMode } from './types';
 import { shuffle } from './util';
 
-export const MIN_PLAYERS_BY_MODE: Record<GameMode, number> = { classic: 3, sabotage: 3, draw: 2, impostor: 3 };
+export const MIN_PLAYERS_BY_MODE: Record<GameMode, number> = { classic: 2, sabotage: 2, draw: 2, impostor: 2 };
 
 export const MODES: Record<GameMode, { name: string; icon: string; description: string; rules: string }> = {
   classic: {
     name: 'Classic',
     icon: '📞',
     description: 'Start a prompt. Describe what you get. Watch the chain.',
-    rules: 'Needs 3+ players. N rounds for N players, no points. Write your own prompt, then describe the AI image dealt to you each round. At the end, watch every album’s full prompt → image timeline.',
+    rules: 'Needs 2+ players. N rounds for N players, no points. Write your own prompt, then describe the AI image dealt to you each round. At the end, watch every album’s full prompt → image timeline.',
   },
   sabotage: {
     name: 'Sabotage Party',
     icon: '😈',
     description: 'Secretly curse a friend’s prompt.',
-    rules: '3 rounds. Needs 3+ players. Write for 60 seconds, then pick a prompt and add a twist in 25 seconds. Guess the saboteur for 100–150 points. An undetected sabotage earns 100.',
+    rules: '3 rounds. Needs 2+ players. Write for 60 seconds, then pick a prompt and add a twist in 25 seconds. Guess the saboteur for 100–150 points. An undetected sabotage earns 100.',
   },
   draw: {
     name: 'Draw Bad, AI Ruins It',
@@ -26,7 +26,7 @@ export const MODES: Record<GameMode, { name: string; icon: string; description: 
     name: 'The Impostor',
     icon: '🕵️',
     description: 'One secret word doesn’t belong.',
-    rules: '3 rounds with a new impostor. Needs 3+ players. Write for 60 seconds, discuss all images for 30, then vote in 20. Catch the impostor: the team earns 200 each. Otherwise the impostor earns 300. Ties mean survival.',
+    rules: '3 rounds with a new impostor. Needs 2+ players. Write for 60 seconds, discuss all images for 30, then vote in 20. Catch the impostor: the team earns 200 each. Otherwise the impostor earns 300. Ties mean survival.',
   },
 };
 

@@ -11,7 +11,7 @@ export default function Scores({ g }: { g: GameApi }) {
   const s = g.view!.state;
   const last = s.round >= s.totalRounds;
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-5 px-4 py-5">
+    <div className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col gap-4 overflow-hidden px-4 py-4">
       <header className="flex items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-4xl leading-none">Round {s.round} results</h1>

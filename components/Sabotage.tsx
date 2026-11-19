@@ -15,7 +15,7 @@ export default function Sabotage({ g }: { g: GameApi }) {
   const selected = prompts.find(p => p.owner === owner);
   const ready = !!selected && !!twist.trim();
   const submit = () => { if (ready && !done) g.submitSabotage(owner, twist); };
-  return <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-5 px-4 py-4 sm:py-6">
+  return <div className="mx-auto flex min-h-0 w-full max-w-4xl flex-1 flex-col gap-4 overflow-hidden px-4 py-4">
     <header className="flex items-center justify-between gap-3"><div><p className="text-sm font-extrabold uppercase tracking-widest text-ink/65">Round {s.round} · Sabotage Party</p><h1 className="font-display text-4xl sm:text-5xl">Time to make it cursed</h1></div><TimerRing deadline={g.view!.deadline} duration={s.duration} /></header>
     {done ? <section className="chunk flex flex-col items-center gap-3 bg-mint p-8 text-center" role="status"><span className="text-5xl" aria-hidden>😈</span><h2 className="font-display text-3xl">Sabotage locked in!</h2><p className="font-bold">Keep a straight face. Waiting for your friends…</p></section> : <div className="grid items-start gap-5 md:grid-cols-2">
       <section className="chunk flex flex-col gap-3 p-4 sm:p-5" aria-labelledby="target-heading"><h2 id="target-heading" className="font-display text-2xl">1. Pick a victim</h2><p className="text-sm font-bold text-ink/65">We picked the first prompt for you. Tap another to switch.</p>

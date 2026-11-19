@@ -89,7 +89,7 @@ export default function Write({ g }: { g: GameApi }) {
           : s.challenge;
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-4 px-4 py-4">
+    <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-4 overflow-hidden px-4 py-4">
       <header className="flex items-center justify-between">
         <RoundPips round={s.round} total={s.totalRounds} />
         <TimerRing deadline={deadline} duration={s.duration} />
@@ -130,7 +130,7 @@ export default function Write({ g }: { g: GameApi }) {
           </label>
           <textarea
             id="prompt"
-            className="field min-h-[130px] resize-none"
+            className="field min-h-[92px] resize-none"
             rows={4}
             readOnly={done}
             value={text}
