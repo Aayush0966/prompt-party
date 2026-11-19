@@ -139,6 +139,14 @@ test('App shell fits the viewport height and the page never scrolls', () => {
   assert.ok(lobby.includes('max-w-6xl') && lobby.includes('lg:flex-row'), 'lobby uses the wide screen: code/mode beside the seats');
   const sabUi = fs.readFileSync(path.join(root, 'components', 'Sabotage.tsx'), 'utf8');
   assert.ok(sabUi.includes('xl:flex-row'), 'discussion screens put the chat beside the pictures on wide screens');
+  const write = fs.readFileSync(path.join(root, 'components', 'Write.tsx'), 'utf8');
+  assert.ok(write.includes('lg:flex-row') && write.includes('overflow-y-auto'), 'describe step puts the picture beside the typing box and never crops the form');
+  const final = fs.readFileSync(path.join(root, 'components', 'Final.tsx'), 'utf8');
+  assert.ok(final.includes('lg:flex-row') && final.includes('pt-12'), 'winner screen uses two columns and leaves room for the crowns');
+  const scores = fs.readFileSync(path.join(root, 'components', 'Scores.tsx'), 'utf8');
+  assert.ok(scores.includes('lg:flex-row') && scores.includes('overflow-hidden'), 'scores screen puts controls beside the board without page scroll');
+  const draw = fs.readFileSync(path.join(root, 'components', 'Draw.tsx'), 'utf8');
+  assert.ok(draw.includes('lg:grid-cols-[340px_minmax(0,1fr)]'), 'draw screen puts subject/tools beside a bigger canvas on wide screens');
 });
 
 test('Host refresh restores every timed phase, images and secrets without resetting deadlines or scores', async () => {

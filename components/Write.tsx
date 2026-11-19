@@ -90,8 +90,64 @@ export default function Write({ g }: { g: GameApi }) {
           ? 'Write your own starting prompt'
           : s.challenge;
 
+  const formSection = holdingAlbum ? (
+    <section className="flex flex-col gap-3">
+      <label htmlFor="prompt" className="text-lg font-extrabold">
+        {isDescribe ? 'Describe this picture for the next player' : 'Write the prompt the AI will draw'}
+      </label>
+      <textarea
+        id="prompt"
+        className="field min-h-[92px] resize-none"
+        rows={4}
+        readOnly={done}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          // Enter locks it in (same as the button); Shift+Enter keeps
+          // its usual meaning and adds a new line instead.
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            if (!done && !timedOut) submit();
+          }
+        }}
+        placeholder={
+          s.mode === 'impostor'
+            ? 'Describe your word without naming it…'
+            : isDescribe
+              ? 'Describe everything happening in this image…'
+              : 'A dragon mansion with a lava moat and a tiny mailbox'
+        }
+      />
+      <div className="flex items-start justify-between gap-3 text-sm font-bold">
+        <span>
+          {s.mode === 'impostor'
+            ? 'Show your word through the image. Discuss the odd image out afterward.'
+            : s.mode === 'sabotage'
+              ? 'Prompt anything on the theme. The AI will secretly sabotage one player’s image — it could be yours.'
+              : isDescribe
+                ? 'The AI will generate the next picture from your description.'
+                : 'A friend will see only the picture and try to describe it.'}
+        </span>
+        <span className="tabular-nums">{text.length}</span>
+      </div>
+      <Button tone="mint" disabled={!text.trim() || done || timedOut} onClick={submit} className="w-full">
+        {done ? 'Locked in' : timedOut ? 'Time’s up — moving on…' : 'Lock it in'}
+      </Button>
+      {!done && !timedOut && <p className="text-center text-xs font-bold text-ink/65">or press Enter to lock it in · Shift+Enter for a new line</p>}
+      {timedOut && !done && (
+        <p role="status" className="chunk p-3 text-center font-bold">
+          Time’s up — moving on…
+        </p>
+      )}
+    </section>
+  ) : (
+    <p className="chunk p-5 text-center font-bold" role="status">
+      Waiting for the next round…
+    </p>
+  );
+
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-4 overflow-hidden px-4 py-4">
+    <div className={`mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-4 overflow-hidden px-4 py-4 ${isDescribe ? 'lg:max-w-6xl' : ''}`}>
       <header className="flex items-center justify-between">
         <RoundPips round={s.round} total={s.totalRounds} />
         <TimerRing deadline={deadline} duration={s.duration} />
@@ -107,78 +163,29 @@ export default function Write({ g }: { g: GameApi }) {
         )}
       </section>
 
-      {isDescribe && (
-        <div className="chunk mx-auto w-[min(100%,36dvh)] rotate-1 p-2">
-          {heldImage && !imgError ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={heldImage}
-              alt="Picture to describe"
-              onError={() => setImgError(true)}
-              className="aspect-square w-full rounded-2xl border-[3px] border-ink object-cover"
-            />
-          ) : (
-            <div className="skeleton flex aspect-square w-full animate-shimmer items-center justify-center rounded-2xl border-[3px] border-ink text-center text-base font-bold">
-              Picture arriving...
+      {isDescribe ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto lg:flex-row lg:items-start lg:gap-6 lg:overflow-visible">
+          <div className="shrink-0 lg:flex-1">
+            <div className="chunk mx-auto w-[min(100%,30dvh)] rotate-1 p-2 lg:w-[min(100%,44dvh)]">
+              {heldImage && !imgError ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={heldImage}
+                  alt="Picture to describe"
+                  onError={() => setImgError(true)}
+                  className="aspect-square w-full rounded-2xl border-[3px] border-ink object-cover"
+                />
+              ) : (
+                <div className="skeleton flex aspect-square w-full animate-shimmer items-center justify-center rounded-2xl border-[3px] border-ink text-center text-base font-bold">
+                  Picture arriving...
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      )}
-
-      {holdingAlbum ? (
-        <section className="flex flex-col gap-3">
-          <label htmlFor="prompt" className="text-lg font-extrabold">
-            {isDescribe ? 'Describe this picture for the next player' : 'Write the prompt the AI will draw'}
-          </label>
-          <textarea
-            id="prompt"
-            className="field min-h-[92px] resize-none"
-            rows={4}
-            readOnly={done}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              // Enter locks it in (same as the button); Shift+Enter keeps
-              // its usual meaning and adds a new line instead.
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                if (!done && !timedOut) submit();
-              }
-            }}
-            placeholder={
-              s.mode === 'impostor'
-                ? 'Describe your word without naming it…'
-                : isDescribe
-                  ? 'Describe everything happening in this image…'
-                  : 'A dragon mansion with a lava moat and a tiny mailbox'
-            }
-          />
-          <div className="flex items-start justify-between gap-3 text-sm font-bold">
-            <span>
-              {s.mode === 'impostor'
-                ? 'Show your word through the image. Discuss the odd image out afterward.'
-                : s.mode === 'sabotage'
-                  ? 'Prompt anything on the theme. The AI will secretly sabotage one player’s image — it could be yours.'
-                  : isDescribe
-                    ? 'The AI will generate the next picture from your description.'
-                    : 'A friend will see only the picture and try to describe it.'}
-            </span>
-            <span className="tabular-nums">{text.length}</span>
           </div>
-          <Button tone="mint" disabled={!text.trim() || done || timedOut} onClick={submit} className="w-full">
-            {done ? 'Locked in' : timedOut ? 'Time’s up — moving on…' : 'Lock it in'}
-          </Button>
-          {!done && !timedOut && <p className="text-center text-xs font-bold text-ink/65">or press Enter to lock it in · Shift+Enter for a new line</p>}
-          {timedOut && !done && (
-            <p role="status" className="chunk p-3 text-center font-bold">
-              Time’s up — moving on…
-            </p>
-          )}
-        </section>
+          <div className="lg:flex-1">{formSection}</div>
+        </div>
       ) : (
-        <p className="chunk p-5 text-center font-bold" role="status">
-          Waiting for the next round…
-        </p>
+        formSection
       )}
 
       <ul className="mt-auto flex flex-wrap justify-center gap-4 pt-2" aria-label="Who has locked in">

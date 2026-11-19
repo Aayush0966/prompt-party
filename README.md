@@ -199,8 +199,12 @@ positioned for their score animation, so the board itself is flex-fixed
 (shrink-0) — it can never be compressed into the block below it. On wide
 screens the layouts spread out instead of stretching one narrow column:
 the lobby puts the room code and mode picker beside the seat grid, the
-discussion screens put the party chat beside the pictures, and the
-guessing screen puts the picture beside its answer options. All modes use the
+discussion screens put the party chat beside the pictures, the guessing
+screen puts the picture beside its answer options, the Classic describe
+step puts the picture beside the typing box, the drawing screen puts the
+subject and tools beside a bigger canvas, and the scores and winner
+screens put their controls in a column beside the leaderboard — so on a
+desktop nothing needs a page scrollbar and nothing is cropped. All modes use the
 same nickname-only rooms, player limits, host timer, leaderboard, three-round
 structure, and confetti finish. Classic retains the rules and scoring above.
 
