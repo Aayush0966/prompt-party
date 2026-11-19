@@ -135,6 +135,10 @@ test('App shell fits the viewport height and the page never scrolls', () => {
   assert.ok(reveal.includes('scrollRef'), 'classic reveal scrolls its own bounded area');
   const modes = require('../../lib/modes.ts');
   assert.ok(Object.values(modes.MIN_PLAYERS_BY_MODE).every((n) => n === 2), 'every mode starts with 2 players');
+  const lobby = fs.readFileSync(path.join(root, 'components', 'Lobby.tsx'), 'utf8');
+  assert.ok(lobby.includes('max-w-6xl') && lobby.includes('lg:flex-row'), 'lobby uses the wide screen: code/mode beside the seats');
+  const sabUi = fs.readFileSync(path.join(root, 'components', 'Sabotage.tsx'), 'utf8');
+  assert.ok(sabUi.includes('xl:flex-row'), 'discussion screens put the chat beside the pictures on wide screens');
 });
 
 test('Host refresh restores every timed phase, images and secrets without resetting deadlines or scores', async () => {
