@@ -86,16 +86,20 @@ export default function Draw({ g }: { g: GameApi }) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
   };
-  return <div className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3">
+  return <div className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3 lg:max-w-6xl">
     <header className="flex items-center justify-between"><RoundPips round={s.round} total={s.totalRounds} /><TimerRing deadline={g.view!.deadline} duration={s.duration} /></header>
-    <section className="chunk p-4 text-center"><p className="font-bold">Your secret drawing challenge</p><h1 className="font-display text-4xl">{g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving subject…'}</h1><p className="font-bold">30 seconds. Draw your subject clearly. No letters!</p></section>
-    <canvas ref={canvas} width={BACKING} height={BACKING} aria-label="Drawing canvas. Drag to draw your secret subject." className="chunk mx-auto aspect-square w-[min(100%,384px,44dvh)] touch-none bg-white" onPointerDown={e => {
+    <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:gap-x-6">
+    <section className="chunk p-4 text-center lg:col-start-1 lg:row-start-1"><p className="font-bold">Your secret drawing challenge</p><h1 className="font-display text-4xl">{g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving subject…'}</h1><p className="font-bold">30 seconds. Draw your subject clearly. No letters!</p></section>
+    <div className="flex items-start justify-center lg:col-start-2 lg:row-span-2 lg:row-start-1">
+    <canvas ref={canvas} width={BACKING} height={BACKING} aria-label="Drawing canvas. Drag to draw your secret subject." className="chunk mx-auto aspect-square w-[min(100%,384px,44dvh)] touch-none bg-white lg:w-[min(100%,58dvh)]" onPointerDown={e => {
       if (done || !restored.current || now >= g.view!.deadline) return;
       e.currentTarget.setPointerCapture(e.pointerId); drawing.current = true;
       const ctx = e.currentTarget.getContext('2d')!; const [x, y] = point(e);
       strokeStyle(ctx);
       ctx.beginPath(); ctx.arc(x, y, size, 0, Math.PI * 2); ctx.fill(); ctx.beginPath(); ctx.moveTo(x, y);
     }} onPointerMove={e => { if (!drawing.current || done) return; const ctx = e.currentTarget.getContext('2d')!; const [x, y] = point(e); ctx.lineTo(x, y); ctx.stroke(); }} onPointerUp={() => { drawing.current = false; save(); }} onPointerCancel={() => { drawing.current = false; save(); }} />
+    </div>
+    <div className="flex flex-col gap-3 lg:col-start-1 lg:row-start-2">
     <div className="flex flex-wrap justify-center gap-2">
       {['#17141F', '#FF4D4D', '#3DB8FF', '#31D6A0', '#FFD21F'].map(c => <button type="button" key={c} disabled={done} onClick={() => { setColor(c); setEraser(false); }} aria-label={`Ink ${c}`} aria-pressed={!eraser && color === c} className={`h-10 w-10 rounded-full border-[3px] border-ink ${!eraser && color === c ? 'ring-4 ring-white' : ''}`} style={{ background: c }} />)}
       <button type="button" disabled={done} onClick={() => setEraser(v => !v)} aria-label="Eraser" aria-pressed={eraser} className={`flex h-10 w-10 items-center justify-center rounded-full border-[3px] border-ink bg-white text-lg ${eraser ? 'ring-4 ring-white' : ''}`}>🧽</button>
@@ -104,5 +108,7 @@ export default function Draw({ g }: { g: GameApi }) {
     </div>
     <Button tone="mint" disabled={done} onClick={submit}>{done ? 'Doodle locked in' : 'Finish doodle'}</Button>
     <p className="text-center font-bold">{s.submitted.length} of {s.players.filter(p => p.online).length} ready. The AI will turn your sketch into a clear, realistic image.</p>
+    </div>
+    </div>
   </div>;
 }
