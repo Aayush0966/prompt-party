@@ -147,6 +147,11 @@ test('App shell fits the viewport height and the page never scrolls', () => {
   assert.ok(lobby.includes('max-w-6xl') && lobby.includes('lg:flex-row'), 'lobby uses the wide screen: code/mode beside the seats');
   const sabUi = fs.readFileSync(path.join(root, 'components', 'Sabotage.tsx'), 'utf8');
   assert.ok(sabUi.includes('xl:flex-row'), 'discussion screens put the chat beside the pictures on wide screens');
+  assert.ok(sabUi.includes('xl:w-[380px]') && sabUi.includes('xl:w-[400px]'), 'chat and reveal columns are wide enough for their placeholders and text');
+  assert.ok(sabUi.includes('Tap a picture to vote.') && !sabUi.includes('or a name to vote'), 'pictures are the only vote buttons in sabotage (no duplicate name buttons)');
+  const impUi = fs.readFileSync(path.join(root, 'components', 'Impostor.tsx'), 'utf8');
+  assert.ok(impUi.includes('Tap a picture to vote.') && !impUi.includes('or a name to vote'), 'pictures are the only vote buttons in impostor too');
+  assert.ok(sabUi.includes('No messages yet') && impUi.includes('No messages yet'), 'empty chats show a hint instead of a blank box');
   const write = fs.readFileSync(path.join(root, 'components', 'Write.tsx'), 'utf8');
   assert.ok(write.includes('lg:flex-row') && write.includes('overflow-y-auto'), 'describe step puts the picture beside the typing box and never crops the form');
   const final = fs.readFileSync(path.join(root, 'components', 'Final.tsx'), 'utf8');
