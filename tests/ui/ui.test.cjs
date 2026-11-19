@@ -76,6 +76,38 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
   } finally { i.restore(); }
 });
 
+test('Scores and winner screens offer the host a mode change; text boxes hint that Enter submits', async () => {
+  const render = (name, g) => renderToStaticMarkup(React.createElement(require(`../../components/${name}.tsx`).default, { g }));
+  const api = f => ({ view: { state: f.engine.snapshot(), deadline: Date.now() + f.engine.snapshot().endsIn }, privateRound: f.secret('p0'), images: {}, mine: [], meId: 'p0', isHost: true, configured: true, busy: false, error: '', setMode() {}, submitPrompt() {}, sendDraft() {}, submitSketch() {}, submitSabotage() {}, submitGuess() {}, submitVote() {}, sendChat() {}, clearError() {}, skip() {}, playAgain() {} });
+  const d = fixture('draw', 2);
+  try {
+    d.engine.start();
+    d.ids.forEach((id) => d.engine.sketch(id, sketch));
+    await d.advance(900);
+    for (let i = 0; i < 20 && d.engine.snapshot().phase !== 'scores'; i++) d.engine.skip();
+    assert.equal(d.engine.snapshot().phase, 'scores');
+    const hostScores = render('Scores', api(d));
+    assert.ok(hostScores.includes('Switch mode (ends this game)'), 'host sees a mode switch on the scores screen');
+    assert.ok(hostScores.includes('Classic'), 'other modes are offered on the scores screen');
+    const guestScores = render('Scores', { ...api(d), isHost: false });
+    assert.ok(!guestScores.includes('Switch mode'), 'guests do not get the mode switch');
+    await d.advance(1000000);
+    assert.equal(d.engine.snapshot().phase, 'final');
+    const finalHtml = render('Final', api(d));
+    assert.ok(finalHtml.includes('Pick your party'), 'host gets the mode picker on the winner screen');
+    assert.ok(finalHtml.includes('Play again'), 'winner screen still offers Play again');
+  } finally { d.restore(); }
+  const c = fixture('classic');
+  try {
+    c.engine.start();
+    assert.ok(render('Write', api(c)).includes('press Enter to lock it in'), 'prompt box hints Enter locks in');
+  } finally { c.restore(); }
+  const home = fs.readFileSync(path.join(__dirname, '..', '..', 'components', 'Home.tsx'), 'utf8');
+  assert.ok(home.includes("e.key === 'Enter'"), 'nickname box submits on Enter');
+  const sab = fs.readFileSync(path.join(__dirname, '..', '..', 'components', 'Sabotage.tsx'), 'utf8');
+  assert.ok(sab.includes("e.key === 'Enter'"), 'twist box submits on Enter');
+});
+
 test('Host refresh restores every timed phase, images and secrets without resetting deadlines or scores', async () => {
   for (const mode of ['classic', 'sabotage', 'draw', 'impostor']) {
     const f = fixture(mode);

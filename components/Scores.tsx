@@ -1,7 +1,11 @@
 'use client';
 
 import type { GameApi } from '@/lib/useGame';
+import type { GameMode } from '@/lib/types';
+import { MODES } from '@/lib/modes';
 import { Button, Leaderboard, TimerRing } from './ui';
+
+const MODE_KEYS = Object.keys(MODES) as GameMode[];
 
 export default function Scores({ g }: { g: GameApi }) {
   const s = g.view!.state;
@@ -19,10 +23,23 @@ export default function Scores({ g }: { g: GameApi }) {
       <Leaderboard players={s.players} delta={s.roundDelta} meId={g.meId} />
 
       {g.isHost ? (
-        <div className="mt-auto flex justify-center pb-2">
+        <div className="mt-auto flex flex-col items-center gap-3 pb-2">
           <Button small tone="white" onClick={g.skip}>
             {last ? 'See the winner' : 'Next round'}
           </Button>
+          {/* The round is finished, so the host may bail out of this game
+              and switch mode here: picking a different mode ends this
+              game and returns everyone to the lobby with it selected. */}
+          <div className="flex flex-col items-center gap-2">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-ink/65">Switch mode (ends this game)</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {MODE_KEYS.filter((mode) => mode !== s.mode).map((mode) => (
+                <Button key={mode} small tone="white" onClick={() => g.setMode(mode)}>
+                  {MODES[mode].icon} {MODES[mode].name}
+                </Button>
+              ))}
+            </div>
+          </div>
         </div>
       ) : (
         <p className="mt-auto pb-2 text-center text-base font-extrabold">Waiting for the host…</p>

@@ -420,8 +420,8 @@ test('Reset starts a new game id so old drafts cannot leak across games', () => 
   } finally { f.restore(); }
 });
 
-test('Draw mode has many unique subjects, similar MCQ distractors, and a vague enhance prompt unaware of the word', async () => {
-  const { SUBJECTS, SUBJECT_GROUPS, SUBJECT_CLUSTERS, DRAW_ENHANCE_PROMPT, similarSubjects, vagueSubjectImagePrompt } = require('../../lib/modes.ts');
+test('Draw mode has many unique subjects, similar MCQ distractors, and a clear enhance prompt unaware of the word', async () => {
+  const { SUBJECTS, SUBJECT_GROUPS, SUBJECT_CLUSTERS, DRAW_ENHANCE_PROMPT, similarSubjects, clearSubjectImagePrompt } = require('../../lib/modes.ts');
   assert.ok(SUBJECTS.length >= 80, `expected 80+ subjects, got ${SUBJECTS.length}`);
   assert.equal(new Set(SUBJECTS).size, SUBJECTS.length, 'subjects must be unique');
   for (const group of SUBJECT_GROUPS) {
@@ -450,12 +450,16 @@ test('Draw mode has many unique subjects, similar MCQ distractors, and a vague e
     assert.ok(cluster.every((x) => SUBJECTS.includes(x)), 'cluster members must be real subjects');
   }
   assert.equal(similarSubjects('not-a-subject', 3).length, 3, 'unknown subject still gets distractors');
-  // The AI image itself must be vague, not a sharp giveaway render.
-  assert.ok(/vague/i.test(DRAW_ENHANCE_PROMPT), 'draw prompt must ask for a vague image');
-  assert.ok(/ambiguous|indistinct|blur|hazy|soft-focus|obscured/i.test(DRAW_ENHANCE_PROMPT), 'draw prompt must make the image ambiguous / indistinct');
-  assert.ok(!/sharp focus|highly detailed/i.test(DRAW_ENHANCE_PROMPT), 'draw prompt must not ask for a sharp, highly detailed image');
-  assert.ok(/vague/i.test(vagueSubjectImagePrompt('cat')), 'no-sketch fallback prompt must also be vague');
-  assert.ok(!/sharp focus/i.test(vagueSubjectImagePrompt('cat')), 'no-sketch fallback prompt must not ask for sharp focus');
+  // The AI image itself must be CLEAR: players reported blurred pictures
+  // when the prompt asked for a vague / soft-focus render.
+  assert.ok(/clear/i.test(DRAW_ENHANCE_PROMPT), 'draw prompt must ask for a clear image');
+  assert.ok(/sharp focus/i.test(DRAW_ENHANCE_PROMPT), 'draw prompt must ask for sharp focus');
+  assert.ok(/highly detailed/i.test(DRAW_ENHANCE_PROMPT), 'draw prompt must ask for a highly detailed image');
+  assert.ok(!/vague|soft-focus|hazy|indistinct|gentle blur/i.test(DRAW_ENHANCE_PROMPT), 'draw prompt must not ask for a vague / blurred image');
+  assert.ok(SUBJECTS.every((word) => !DRAW_ENHANCE_PROMPT.toLowerCase().includes(word.toLowerCase())), 'draw prompt must never reveal any secret word');
+  assert.ok(/clear/i.test(clearSubjectImagePrompt('cat')), 'no-sketch fallback prompt must also be clear');
+  assert.ok(/sharp focus/i.test(clearSubjectImagePrompt('cat')), 'no-sketch fallback prompt must ask for sharp focus');
+  assert.ok(!/vague|soft-focus|hazy|indistinct/i.test(clearSubjectImagePrompt('cat')), 'no-sketch fallback prompt must not ask for a vague image');
   const f = fixture('draw');
   try {
     f.engine.start();
@@ -474,6 +478,46 @@ test('Draw mode has many unique subjects, similar MCQ distractors, and a vague e
       `snapshot choices must all share one lookalike cluster, got ${s.choices.join(', ')}`,
     );
   } finally { f.restore(); }
+});
+
+test('Host can change mode after a round finishes (scores) and after the winner is declared (final), but not mid-round', async () => {
+  // Scores: changing mode ends the game and lands in the lobby with the
+  // new mode selected; picking the current mode is a no-op.
+  const f = fixture('draw', 2);
+  try {
+    f.engine.start();
+    f.engine.setMode('classic');
+    assert.equal(f.engine.snapshot().mode, 'draw', 'mode is locked mid-round (write)');
+    f.ids.forEach((id) => f.engine.sketch(id, sketch));
+    await f.advance(900);
+    assert.equal(f.engine.snapshot().phase, 'guess');
+    f.engine.setMode('classic');
+    assert.equal(f.engine.snapshot().mode, 'draw', 'mode is locked mid-round (guess)');
+    for (let i = 0; i < 20 && f.engine.snapshot().phase !== 'scores'; i++) f.engine.skip();
+    assert.equal(f.engine.snapshot().phase, 'scores', 'round finished into scores');
+    f.engine.setMode('draw');
+    assert.equal(f.engine.snapshot().phase, 'scores', 'picking the current mode in scores is a no-op');
+    f.engine.setMode('classic');
+    const s = f.engine.snapshot();
+    assert.equal(s.phase, 'lobby', 'changing mode in scores returns to the lobby');
+    assert.equal(s.mode, 'classic', 'new mode is selected in the lobby');
+    assert.equal(s.round, 0);
+    assert.ok(s.players.every((p) => p.score === 0), 'scores are reset when the game ends');
+  } finally { f.restore(); }
+  // Final: the pick is recorded on the winner screen and Play Again
+  // (reset + start) keeps it.
+  const g = fixture('draw', 2);
+  try {
+    g.engine.start();
+    await g.advance(1000000);
+    assert.equal(g.engine.snapshot().phase, 'final');
+    g.engine.setMode('impostor');
+    assert.equal(g.engine.snapshot().mode, 'impostor', 'host can change mode after the winner is declared');
+    assert.equal(g.engine.snapshot().phase, 'final', 'changing mode in final stays on the winner screen');
+    g.engine.reset();
+    assert.equal(g.engine.snapshot().mode, 'impostor', 'Play Again keeps the mode picked on the winner screen');
+    assert.equal(g.engine.snapshot().phase, 'lobby');
+  } finally { g.restore(); }
 });
 
 test('Locking in starts silent background generation immediately in every mode without duplicating requests', async () => {

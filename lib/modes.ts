@@ -19,8 +19,8 @@ export const MODES: Record<GameMode, { name: string; icon: string; description: 
   draw: {
     name: 'Draw Bad, AI Ruins It',
     icon: '✏️',
-    description: '30 seconds to doodle. AI makes it vague and realistic.',
-    rules: '3 rounds. Draw your secret subject in 30 seconds. AI turns your sketch into a vague, realistic image without knowing the word, and all four guess options look alike. Guess each subject for 100–150 points. A drawing nobody guesses earns 100.',
+    description: '30 seconds to doodle. AI makes it clear and realistic.',
+    rules: '3 rounds. Draw your secret subject in 30 seconds. AI turns your sketch into a clear, realistic image without knowing the word, and all four guess options look alike. Guess each subject for 100–150 points. A drawing nobody guesses earns 100.',
   },
   impostor: {
     name: 'The Impostor',
@@ -54,7 +54,7 @@ export const SUBJECTS: string[] = SUBJECT_GROUPS.flatMap((g) => g.items);
 //
 // Every cluster below is a set of subjects that share a silhouette /
 // shape, a habitat or function, and a similar level of familiarity, so a
-// vague picture of one could plausibly be any of them. similarSubjects
+// picture of one could plausibly be any of them. similarSubjects
 // now draws ALL distractors from a single cluster containing the answer:
 // all 4 options are similar to each other and equally common, so no
 // option stands out as the odd one and oddness alone gives nothing away.
@@ -138,17 +138,18 @@ export function similarSubjects(subject: string, n: number): string[] {
 }
 
 // Keep the prompt unaware of the secret subject so the AI works strictly
-// from the drawing. Deliberately vague: the image must stay soft, hazy and
-// ambiguous enough that any of the lookalike MCQ options could fit it —
-// a sharp, highly detailed render would give the subject away on sight.
+// from the drawing. The image must be CLEAR: a sharp, highly detailed
+// render guessers can actually make out. (An earlier version asked for a
+// vague / soft-focus / blurred image — players reported the generated
+// pictures were coming back blurred and unguessable, so do not re-add
+// blur, haze, soft focus or obscuring language here.)
 export const DRAW_ENHANCE_PROMPT =
-  'Transform this rough hand-drawn sketch into a vague, realistic real-world photograph of whatever the drawing might be. Keep only the general shapes and layout of the sketch, but render it soft-focus, hazy and indistinct: distant, partially obscured, loosely detailed and ambiguous, with muted colours and a gentle blur, so the main subject is hard to make out and could plausibly be several similar things. Do not add defining details that give the subject away. No text, words, or labels.';
+  'Transform and enhance this rough hand-drawn sketch into a clear, highly detailed, realistic real-world photograph. Preserve the exact layout, shapes, and subject of the drawing with natural lighting, realistic materials and textures, sharp focus, crisp edges, and true-to-life photography. The main subject must be large, centred, fully visible and easy to make out — no blur, no haze, no fog, no soft focus, and nothing obscuring the subject. No text, words, or labels.';
 
-// Same vague treatment for the no-sketch fallback in engine.ts, where the
-// subject is known (there is no drawing to work from) but the picture shown
-// to guessers must still not be a sharp, obvious render of it.
-export function vagueSubjectImagePrompt(subject: string): string {
-  return `A vague, realistic real-world photograph of ${subject}, soft-focus, hazy and indistinct, distant and partially obscured, loosely detailed and ambiguous, with muted colours and a gentle blur, so it is hard to make out. No text, words, or labels.`;
+// Same clear treatment for the no-sketch fallback in engine.ts, where the
+// subject is known (there is no drawing to work from).
+export function clearSubjectImagePrompt(subject: string): string {
+  return `A clear, highly detailed, realistic real-world photograph of ${subject}, natural lighting, realistic materials and textures, sharp focus and crisp edges, with the subject large, centred, fully visible and easy to make out — no blur, no haze, no soft focus, and nothing obscuring it. No text, words, or labels.`;
 }
 
 const CLASSIC_CREATIVE_DIRECTIONS = [

@@ -1,6 +1,6 @@
 import type { Album, GameMode, GameState, Phase, Player, PrivateRound, RevealData, RevealGuess } from './types';
 import { createAlbums, dealAlbums, heldAlbumImage, snapshotAlbums } from './albums';
-import { DRAW_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECTS, TWISTS, WORD_PAIRS, enhanceClassicPrompt, similarSubjects, vagueSubjectImagePrompt } from './modes';
+import { DRAW_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECTS, TWISTS, WORD_PAIRS, clearSubjectImagePrompt, enhanceClassicPrompt, similarSubjects } from './modes';
 import { pickChallenges } from './challenges';
 import { shrinkImage } from './image';
 import { shuffle, sleep, uid } from './util';
@@ -386,9 +386,32 @@ export class HostEngine {
   }
 
   setMode(mode: GameMode) {
-    if (this.phase !== 'lobby' || !['classic', 'sabotage', 'draw', 'impostor'].includes(mode)) return;
-    this.mode = mode;
-    this.emit();
+    if (!['classic', 'sabotage', 'draw', 'impostor'].includes(mode)) return;
+    if (this.phase === 'lobby') {
+      this.mode = mode;
+      this.emit();
+      return;
+    }
+    if (this.phase === 'final') {
+      // Winner already declared: just record the pick. Play Again / start
+      // keeps the mode chosen here, so the host can line up a different
+      // mode on the winner screen itself instead of only in the lobby.
+      if (mode !== this.mode) {
+        this.mode = mode;
+        this.emit();
+      }
+      return;
+    }
+    if (this.phase === 'scores' && mode !== this.mode) {
+      // A round has finished but the game has not: a mode cannot change
+      // mid-game, so end this game and return to the lobby with the new
+      // mode selected (reset clears the scores timer and the scores).
+      this.reset();
+      this.mode = mode;
+      this.emit();
+      return;
+    }
+    // Every other phase is mid-round: ignore, the mode is locked in.
   }
 
   private sendSecret(id: string) {
@@ -737,7 +760,7 @@ export class HostEngine {
     if (j.subject) {
       return j.sketch
         ? DRAW_ENHANCE_PROMPT
-        : vagueSubjectImagePrompt(j.subject);
+        : clearSubjectImagePrompt(j.subject);
     }
     return j.prompt;
   }
