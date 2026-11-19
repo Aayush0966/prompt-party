@@ -313,11 +313,12 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
     <div
       aria-disabled={!isHost || undefined}
       className={cx(
-        'mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-4 overflow-hidden px-4 py-4',
+        'mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-4 overflow-hidden px-4 py-4 lg:max-w-6xl',
         !isHost && 'pointer-events-none select-none',
       )}
     >
-      <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-4 lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[auto_minmax(0,1fr)]">
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between lg:col-start-1 lg:row-start-1 lg:flex-col lg:items-start">
         <div>
           <span className="inline-flex items-center gap-2 rounded-full border-[3px] border-ink bg-white px-3.5 py-1 text-xs font-extrabold uppercase tracking-widest shadow-chunk-sm">
             📞 The Chain Reveal · Album {safeIdx + 1} of {albums.length}
@@ -372,7 +373,7 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
 
       <div
         ref={scrollRef}
-        className={cx('no-scrollbar min-h-0 flex-1', isHost ? 'overflow-y-auto' : 'overflow-hidden')}
+        className={cx('no-scrollbar min-h-0 lg:col-start-2 lg:row-span-2 lg:row-start-1', isHost ? 'overflow-y-auto' : 'overflow-hidden')}
       >
       <section
         key={album.id}
@@ -529,7 +530,7 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
       </section>
       </div>
 
-      <footer className="chunk z-20 flex flex-wrap items-center justify-between gap-3 bg-white/95 p-3 sm:px-5">
+      <footer className="chunk z-20 flex flex-wrap items-center justify-between gap-3 bg-white/95 p-3 sm:px-5 lg:col-start-1 lg:row-start-2 lg:self-end">
         {!isHost ? (
           <div className="flex w-full items-center justify-center gap-3 py-1 text-base font-extrabold" role="status" aria-live="polite">
             <Dots />
@@ -581,6 +582,7 @@ export default function ClassicReveal({ g }: { g: GameApi }) {
           </>
         )}
       </footer>
+      </div>
     </div>
   );
 }

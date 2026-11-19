@@ -43,6 +43,7 @@ function RoundReveal({ g }: { g: GameApi }) {
 
       <MiniBoard players={s.players} meId={g.meId} />
 
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
       <div className="grid gap-4 px-4 sm:grid-cols-2 sm:items-start">
         <div className="chunk mx-auto w-[min(100%,36dvh)] -rotate-1 animate-pop p-2 sm:w-full">
           {img && !imgError ? (
@@ -79,7 +80,7 @@ function RoundReveal({ g }: { g: GameApi }) {
             style={{ animationDelay: '400ms' }}
           >
             &ldquo;{r.prompt}&rdquo;
-            {r.sketch && <img src={r.sketch} alt="Original rough sketch" className="mt-3 aspect-square w-full rounded-xl border-[3px] border-ink" />}
+            {r.sketch && <img src={r.sketch} alt="Original rough sketch" className="mx-auto mt-3 aspect-square w-[min(100%,26dvh)] rounded-xl border-[3px] border-ink" />}
           </blockquote>
         </div>
       </div>
@@ -115,15 +116,16 @@ function RoundReveal({ g }: { g: GameApi }) {
           );
         })}
       </ul>
+      </div>
 
       {g.isHost ? (
-        <div className="mt-auto flex justify-center px-4 pb-4 pt-2">
+        <div className="flex justify-center px-4 pb-4 pt-2">
           <Button small tone="white" onClick={g.skip}>
             Next picture
           </Button>
         </div>
       ) : (
-        <p className="mt-auto px-4 pb-4 pt-2 text-center text-base font-extrabold">Waiting for the host…</p>
+        <p className="px-4 pb-4 pt-2 text-center text-base font-extrabold">Waiting for the host…</p>
       )}
     </div>
   );
