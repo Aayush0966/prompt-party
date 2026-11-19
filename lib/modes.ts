@@ -13,8 +13,8 @@ export const MODES: Record<GameMode, { name: string; icon: string; description: 
   sabotage: {
     name: 'Sabotage Party',
     icon: '😈',
-    description: 'Secretly curse a friend’s prompt.',
-    rules: '3 rounds. Needs 2+ players. Write for 60 seconds, then pick a prompt and add a twist in 25 seconds. Guess the saboteur for 100–150 points. An undetected sabotage earns 100.',
+    description: 'The AI sabotages one image. Vote it out.',
+    rules: '3 rounds. Needs 2+ players. Each round deals a theme and everyone writes a prompt on it. The AI then secretly picks one prompt completely at random, rewrites it in its own way and recreates that image — every other image is exactly as prompted. Discuss the images, then vote Among Us-style for whose image was sabotaged. If the sabotaged player is the unique top vote, every correct voter earns 200; a miss or a tie earns the sabotaged player 300.',
   },
   draw: {
     name: 'Draw Bad, AI Ruins It',
@@ -30,6 +30,9 @@ export const MODES: Record<GameMode, { name: string; icon: string; description: 
   },
 };
 
+// The AI's secret alterations for Sabotage Party: one is picked at random
+// and appended to the randomly selected player's prompt, so the AI
+// recreates that one image from its own rewritten prompt.
 export const TWISTS = ['made of cheese', 'on fire', 'with tiny legs', 'underwater', 'haunted', 'wearing a tutu', 'made of spaghetti', 'in space'];
 
 export const SUBJECT_GROUPS: { category: string; items: string[] }[] = [

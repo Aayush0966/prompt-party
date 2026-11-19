@@ -1,7 +1,7 @@
 import type { Album, GameMode, GameState, Phase, Player, PrivateRound, RevealData, RevealGuess } from './types';
 import { createAlbums, dealAlbums, heldAlbumImage, snapshotAlbums } from './albums';
 import { DRAW_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECTS, TWISTS, WORD_PAIRS, clearSubjectImagePrompt, enhanceClassicPrompt, similarSubjects } from './modes';
-import { pickChallenges } from './challenges';
+import { pickChallenges, pickSabotageThemes } from './challenges';
 import { shrinkImage } from './image';
 import { shuffle, sleep, uid } from './util';
 
@@ -16,10 +16,13 @@ export const REVEAL_MS = 8000;
 export const SCORES_MS = 9000;
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
+export const DISCUSS_MS = 30000;
+export const VOTE_MS = 20000;
+export const SABOTAGE_REVEAL_MS = 12000;
 
 const SAVED_FIELDS = [
   'players', 'phase', 'mode', 'gameId', 'discussion', 'lastChat', 'secrets',
-  'sketches', 'sabotages', 'impostor', 'words', 'wordPairs', 'choices',
+  'sketches', 'sabotagedOwner', 'sabotageTwist', 'sabotagePrompt', 'sabotageAiPrompt', 'sabotageResult', 'impostor', 'words', 'wordPairs', 'choices',
   'impostorResult', 'albums', 'heldAlbums', 'drafts', 'round', 'challenges',
   'endsAt', 'duration', 'rev', 'participants', 'prompts', 'submitted',
   'gallery', 'images', 'creators', 'current', 'guesses', 'guessStart',
@@ -41,7 +44,7 @@ interface Entry {
   id: string;
   owner: string;
   prompt: string;
-  originalOwner?: string;
+  aiPrompt?: string;
   twist?: string;
   sketch?: string;
   subject?: string;
@@ -74,7 +77,11 @@ export class HostEngine {
   private lastChat: Record<string, number> = {};
   private secrets: Record<string, PrivateRound> = {};
   private sketches: Record<string, string> = {};
-  private sabotages: Record<string, { owner: string; twist: string }> = {};
+  private sabotagedOwner = '';
+  private sabotageTwist = '';
+  private sabotagePrompt = '';
+  private sabotageAiPrompt = '';
+  private sabotageResult: GameState['sabotageResult'] = null;
   private impostor = '';
   private words: string[] = [];
   private choices: string[] = [];
@@ -164,27 +171,22 @@ export class HostEngine {
     this.resendImages();
     const remaining = Math.max(0, this.endsAt - Date.now());
     if (this.phase === 'generating') {
-      this.phase = this.mode === 'sabotage' ? 'sabotage' : 'write';
+      this.phase = 'write';
       void this.generate();
       return;
     }
     if (this.phase === 'write') {
       if (this.mode === 'draw') {
         Object.entries(this.sketches).forEach(([id, img]) => this.startPregen(id, DRAW_ENHANCE_PROMPT, img));
-      } else if (this.mode === 'classic' || this.mode === 'impostor') {
+      } else if (this.mode === 'classic' || this.mode === 'impostor' || this.mode === 'sabotage') {
         this.submitted.forEach((id) => {
           if (!this.prompts[id]) return;
           this.startPregen(id, this.mode === 'classic' ? enhanceClassicPrompt(this.prompts[id]) : this.prompts[id]);
         });
       }
-    } else if (this.phase === 'sabotage') {
-      Object.entries(this.sabotages).forEach(([id, s]) => {
-        if (this.prompts[s.owner]) this.startPregen(id, `${this.prompts[s.owner]}, ${s.twist}`);
-      });
     }
     const next: Partial<Record<Phase, () => void>> = {
       write: () => this.afterWrite(),
-      sabotage: () => { void this.generate(); },
       guess: () => this.toReveal(),
       reveal: this.mode === 'classic' ? undefined : () => this.afterReveal(),
       discuss: () => this.startVote(),
@@ -205,7 +207,7 @@ export class HostEngine {
 
   snapshot(): GameState {
     const atReveal = this.phase === 'reveal';
-    const showOwners = this.mode === 'impostor' && ['discuss', 'vote', 'reveal'].includes(this.phase);
+    const showOwners = (this.mode === 'impostor' || this.mode === 'sabotage') && ['discuss', 'vote', 'reveal'].includes(this.phase);
     const totalRounds =
       this.mode === 'classic'
         ? Math.max(this.albums.length || this.players.filter((p) => p.online).length, this.round)
@@ -214,10 +216,7 @@ export class HostEngine {
       discussion: this.discussion.map((m) => ({ ...m })),
       mode: this.mode,
       gameId: this.gameId,
-      activeEntry:
-        this.mode === 'sabotage' && atReveal && this.gallery[this.current]
-          ? { owner: this.gallery[this.current].originalOwner!, prompt: this.gallery[this.current].prompt, twist: this.gallery[this.current].twist! }
-          : null,
+      sabotageResult: this.sabotageResult ? { ...this.sabotageResult, votes: { ...this.sabotageResult.votes } } : null,
       choices: [...this.choices],
       imageOwners: showOwners ? Object.fromEntries(this.gallery.map((g) => [g.id, g.owner])) : {},
       impostorResult: this.impostorResult,
@@ -374,7 +373,7 @@ export class HostEngine {
   private endIfTooFewPlayers() {
     if (this.phase === 'lobby' || this.phase === 'final') return;
     // Allow brief disconnects during writing; round boundaries enforce player minimums.
-    if (this.phase === 'write' || this.phase === 'sabotage') return;
+    if (this.phase === 'write') return;
     if (this.players.filter((p) => p.online).length < this.minPlayers()) {
       this.genToken++;
       this.clearTimer();
@@ -430,22 +429,8 @@ export class HostEngine {
     return true;
   }
 
-  sabotage(id: string, owner: string, twist: string, round = this.round): boolean {
-    if (round !== this.round) return false;
-    if (this.phase !== 'sabotage' || !this.participants.includes(id) || this.submitted.includes(id) || owner === id || !this.participants.includes(owner)) return false;
-    if (Object.values(this.sabotages).some((s) => s.owner === owner)) return false;
-    const clean = String(twist || '').trim();
-    if (!clean) return false;
-    this.sabotages[id] = { owner, twist: clean };
-    this.submitted.push(id);
-    if (this.prompts[owner]) this.startPregen(id, `${this.prompts[owner]}, ${clean}`);
-    this.emit();
-    this.checkProgress();
-    return true;
-  }
-
   chat(id: string, text: string): boolean {
-    if (this.mode !== 'impostor' || this.phase !== 'discuss' || !this.participants.includes(id)) return false;
+    if (!['impostor', 'sabotage'].includes(this.mode) || this.phase !== 'discuss' || !this.participants.includes(id)) return false;
     const clean = String(text || '').trim().slice(0, 200);
     if (!clean || Date.now() - (this.lastChat[id] || 0) < 1000) return false;
     this.lastChat[id] = Date.now();
@@ -455,7 +440,9 @@ export class HostEngine {
   }
 
   vote(id: string, target: string): boolean {
-    if (this.phase !== 'vote' || !this.participants.includes(id) || id === target || !this.participants.includes(target) || this.guesses[id]) return false;
+    // Among Us rules for Sabotage Party: anyone can vote for anyone,
+    // including themselves. The Impostor still forbids self-votes.
+    if (this.phase !== 'vote' || !this.participants.includes(id) || (id === target && this.mode !== 'sabotage') || !this.participants.includes(target) || this.guesses[id]) return false;
     this.guesses[id] = { target, at: 0 };
     this.emit();
     if (this.participants.filter((p) => this.isOnline(p)).every((p) => this.guesses[p])) this.resolveVote();
@@ -466,7 +453,7 @@ export class HostEngine {
     if (this.phase === 'final') this.reset();
     if (this.phase !== 'lobby') return false;
     if (this.players.filter((p) => p.online).length < this.minPlayers()) return false;
-    this.challenges = this.mode === 'classic' ? [] : pickChallenges(ROUNDS);
+    this.challenges = this.mode === 'classic' ? [] : this.mode === 'sabotage' ? pickSabotageThemes(ROUNDS) : pickChallenges(ROUNDS);
     this.wordPairs = shuffle(WORD_PAIRS).map((pair) => shuffle(pair));
     this.albums = [];
     this.heldAlbums = {};
@@ -506,7 +493,11 @@ export class HostEngine {
     this.genError = '';
     this.secrets = {};
     this.sketches = {};
-    this.sabotages = {};
+    this.sabotagedOwner = '';
+    this.sabotageTwist = '';
+    this.sabotagePrompt = '';
+    this.sabotageAiPrompt = '';
+    this.sabotageResult = null;
     this.discussion = [];
     this.lastChat = {};
     this.choices = [];
@@ -528,7 +519,6 @@ export class HostEngine {
 
   skip() {
     if (this.phase === 'write') this.afterWrite();
-    else if (this.phase === 'sabotage') void this.generate();
     else if (this.phase === 'generating') this.skipGeneration();
     else if (this.phase === 'discuss') this.startVote();
     else if (this.phase === 'vote') this.resolveVote();
@@ -571,7 +561,11 @@ export class HostEngine {
     this.prompts = {};
     this.drafts = {};
     this.sketches = {};
-    this.sabotages = {};
+    this.sabotagedOwner = '';
+    this.sabotageTwist = '';
+    this.sabotagePrompt = '';
+    this.sabotageAiPrompt = '';
+    this.sabotageResult = null;
     this.secrets = {};
     this.discussion = [];
     this.lastChat = {};
@@ -633,7 +627,10 @@ export class HostEngine {
     this.prompts[id] = clean;
     delete this.drafts[id];
     this.submitted.push(id);
-    if (this.mode === 'classic' || this.mode === 'impostor') {
+    if (this.mode === 'classic' || this.mode === 'impostor' || this.mode === 'sabotage') {
+      // Sabotage pre-generates the clean image on lock-in like the others;
+      // if this player is later picked by the AI, that job's prompt key
+      // won't match the AI rewrite and runGeneration generates it fresh.
       this.startPregen(id, this.mode === 'classic' ? enhanceClassicPrompt(clean) : clean);
     }
     this.emit();
@@ -662,8 +659,6 @@ export class HostEngine {
           ? Object.keys(this.heldAlbums).filter((id) => this.isOnline(id))
           : this.participants.filter((id) => this.isOnline(id));
       if (need.every((id) => this.submitted.includes(id))) this.afterWrite();
-    } else if (this.phase === 'sabotage') {
-      if (this.participants.filter((id) => this.isOnline(id)).every((id) => this.submitted.includes(id))) void this.generate();
     } else if (this.phase === 'vote') {
       if (this.participants.filter((p) => this.isOnline(p)).every((p) => this.guesses[p])) this.resolveVote();
     } else if (this.phase === 'guess') {
@@ -733,30 +728,13 @@ export class HostEngine {
       void this.generate();
       return;
     }
-    if (this.mode !== 'sabotage') {
-      void this.generate();
-      return;
-    }
-    this.participants.forEach((id, i) => {
-      this.prompts[id] ||= FALLBACK_PROMPTS[i % FALLBACK_PROMPTS.length];
-    });
-    this.phase = 'sabotage';
-    this.submitted = [];
-    this.participants.forEach((id) => {
-      this.secrets[id] = {
-        round: this.round,
-        prompts: this.participants.filter((p) => p !== id).map((owner) => ({ owner, prompt: this.prompts[owner] })),
-      };
-      this.sendSecret(id);
-    });
-    this.duration = 25000;
-    this.endsAt = Date.now() + this.duration;
-    this.setTimer(this.duration + WRITE_GRACE_MS, () => void this.generate());
-    this.emit();
+    // Sabotage needs no second input phase any more: missing prompts are
+    // filled with fallbacks while the generation jobs are built.
+    void this.generate();
   }
 
-  private buildJobPrompt(j: { prompt: string; twist?: string; sketch?: string; subject?: string }): string {
-    if (j.twist) return `${j.prompt}, ${j.twist}`;
+  private buildJobPrompt(j: { prompt: string; aiPrompt?: string; sketch?: string; subject?: string }): string {
+    if (j.aiPrompt) return j.aiPrompt;
     if (j.subject) {
       return j.sketch
         ? DRAW_ENHANCE_PROMPT
@@ -766,8 +744,18 @@ export class HostEngine {
   }
 
   private async generate() {
-    if (this.phase !== 'write' && this.phase !== 'sabotage') return;
+    if (this.phase !== 'write') return;
     this.clearTimer();
+    if (this.mode === 'sabotage' && !this.sabotagedOwner && this.participants.length) {
+      // The AI's pick is mandatory and purely random: exactly one player's
+      // prompt is selected every round, uniformly at random, before any
+      // image is generated. There is no step that can skip or influence
+      // the selection, and it is re-rolled fresh each round (nextRound
+      // clears it). The pick and the AI's alteration stay host-side
+      // secrets until the vote resolves.
+      this.sabotagedOwner = shuffle([...this.participants])[0];
+      this.sabotageTwist = shuffle(TWISTS)[0];
+    }
     this.phase = 'generating';
     this.endsAt = 0;
     this.duration = 0;
@@ -790,17 +778,25 @@ export class HostEngine {
     const jobs = this.participants
       .map((id) => {
         if (this.mode === 'sabotage') {
-          const sabotage = this.sabotages[id];
-          const auto = !sabotage;
-          const s = sabotage || { owner: shuffle(this.participants.filter((p) => p !== id))[0], twist: shuffle(TWISTS)[0] };
+          const idx = this.participants.indexOf(id);
+          const prompt = this.prompts[id] || (this.isOnline(id) ? FALLBACK_PROMPTS[idx % FALLBACK_PROMPTS.length] : '');
+          const sabotaged = id === this.sabotagedOwner;
+          // The AI uses its own prompt for the selected player: their
+          // prompt plus the AI's secret alteration. Every other image is
+          // generated from the player's exact prompt.
+          const aiPrompt = sabotaged && prompt ? `${prompt}, ${this.sabotageTwist}` : undefined;
+          if (sabotaged) {
+            this.sabotagePrompt = prompt;
+            this.sabotageAiPrompt = aiPrompt || '';
+          }
           return {
             id,
-            prompt: this.prompts[s.owner],
-            originalOwner: s.owner,
-            twist: s.twist,
+            prompt,
+            aiPrompt,
+            twist: sabotaged ? this.sabotageTwist : undefined as string | undefined,
             sketch: undefined as string | undefined,
             subject: undefined as string | undefined,
-            auto,
+            auto: false,
           };
         }
         if (this.mode === 'draw') {
@@ -810,9 +806,9 @@ export class HostEngine {
           return {
             id,
             prompt: subject,
+            aiPrompt: undefined as string | undefined,
             sketch: this.sketches[id],
             subject,
-            originalOwner: undefined as string | undefined,
             twist: undefined as string | undefined,
             auto: !this.sketches[id],
           };
@@ -821,9 +817,9 @@ export class HostEngine {
         return {
           id,
           prompt: this.prompts[id] || (this.isOnline(id) ? FALLBACK_PROMPTS[idx % FALLBACK_PROMPTS.length] : ''),
+          aiPrompt: undefined as string | undefined,
           sketch: undefined as string | undefined,
           subject: undefined as string | undefined,
-          originalOwner: undefined as string | undefined,
           twist: undefined as string | undefined,
           auto: false,
         };
@@ -880,7 +876,7 @@ export class HostEngine {
     const entries: Entry[] = shuffle(results).map((r) => {
       const id = 'i' + uid() + uid();
       this.images[id] = r.data;
-      return { id, owner: r.id, prompt: r.prompt, originalOwner: r.originalOwner, twist: r.twist, sketch: r.sketch, subject: r.subject, auto: r.auto };
+      return { id, owner: r.id, prompt: r.prompt, aiPrompt: r.aiPrompt, twist: r.twist, sketch: r.sketch, subject: r.subject, auto: r.auto };
     });
     this.gallery = entries;
     this.creators = this.players.filter((p) => entries.some((e) => e.owner === p.id)).map((p) => p.id);
@@ -910,9 +906,9 @@ export class HostEngine {
     }
     await sleep(900);
     if (stale()) return;
-    if (this.mode === 'impostor') {
+    if (this.mode === 'impostor' || this.mode === 'sabotage') {
       this.phase = 'discuss';
-      this.duration = 30000;
+      this.duration = DISCUSS_MS;
       this.endsAt = Date.now() + this.duration;
       this.setTimer(this.duration, () => this.startVote());
       this.emit();
@@ -1123,8 +1119,6 @@ export class HostEngine {
       guesses: list,
       ownerPoints,
       fooled,
-      originalOwner: g.originalOwner,
-      twist: g.twist,
       sketch: g.sketch,
     };
     this.phase = 'reveal';
@@ -1138,7 +1132,7 @@ export class HostEngine {
     if (this.phase !== 'discuss') return;
     this.phase = 'vote';
     this.guesses = {};
-    this.duration = 20000;
+    this.duration = VOTE_MS;
     this.endsAt = Date.now() + this.duration;
     this.setTimer(this.duration, () => this.resolveVote());
     this.emit();
@@ -1146,6 +1140,10 @@ export class HostEngine {
 
   private resolveVote() {
     if (this.phase !== 'vote') return;
+    if (this.mode === 'sabotage') {
+      this.resolveSabotageVote();
+      return;
+    }
     const counts: Record<string, number> = {};
     Object.values(this.guesses).forEach((g) => (counts[g.target] = (counts[g.target] || 0) + 1));
     const max = Math.max(0, ...Object.values(counts));
@@ -1173,6 +1171,45 @@ export class HostEngine {
     this.emit();
   }
 
+  // Among Us scoring for Sabotage Party: the player with the unique top
+  // vote is accused. Accusing the player whose image the AI sabotaged
+  // catches it — every player who voted for them earns 200. A wrong
+  // accusation or any tie lets the sabotage slip through and the
+  // sabotaged player earns 300 (only if anyone voted at all).
+  private resolveSabotageVote() {
+    const counts: Record<string, number> = {};
+    Object.values(this.guesses).forEach((g) => (counts[g.target] = (counts[g.target] || 0) + 1));
+    const max = Math.max(0, ...Object.values(counts));
+    const top = Object.keys(counts).filter((id) => counts[id] === max);
+    const accused = top.length === 1 ? top[0] : null;
+    const caught = accused !== null && accused === this.sabotagedOwner;
+    const anyVote = Object.keys(this.guesses).length > 0;
+    if (caught) {
+      Object.entries(this.guesses).forEach(([voter, g]) => {
+        if (g.target !== this.sabotagedOwner) return;
+        const p = this.players.find((x) => x.id === voter);
+        if (p && this.participants.includes(p.id)) p.score += 200;
+      });
+    } else if (anyVote) {
+      const owner = this.players.find((p) => p.id === this.sabotagedOwner);
+      if (owner && this.participants.includes(owner.id)) owner.score += 300;
+    }
+    this.sabotageResult = {
+      owner: this.sabotagedOwner,
+      prompt: this.sabotagePrompt,
+      aiPrompt: this.sabotageAiPrompt,
+      twist: this.sabotageTwist,
+      caught,
+      accused,
+      votes: Object.fromEntries(Object.entries(this.guesses).map(([id, g]) => [id, g.target])),
+    };
+    this.phase = 'reveal';
+    this.duration = SABOTAGE_REVEAL_MS;
+    this.endsAt = Date.now() + SABOTAGE_REVEAL_MS;
+    this.setTimer(SABOTAGE_REVEAL_MS, () => this.afterReveal());
+    this.emit();
+  }
+
   private afterReveal() {
     if (this.phase !== 'reveal') return;
     if (this.mode === 'classic') {
@@ -1189,7 +1226,7 @@ export class HostEngine {
       this.emit();
       return;
     }
-    if (this.mode === 'impostor') {
+    if (this.mode === 'impostor' || this.mode === 'sabotage') {
       this.finishRound();
       return;
     }

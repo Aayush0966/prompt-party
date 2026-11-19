@@ -55,7 +55,7 @@ export default function Game() {
   } else if (!s) screen = g.inviteCode ? <JoinInvite g={g} /> : <Home g={g} />;
   else if (s.phase === 'lobby') screen = <Lobby g={g} />;
   else if (s.phase === 'write') screen = s.mode === 'draw' ? <Draw g={g} /> : <Write g={g} />;
-  else if (s.phase === 'sabotage') screen = <Sabotage g={g} />;
+  else if (s.mode === 'sabotage' && (s.phase === 'discuss' || s.phase === 'vote' || s.phase === 'reveal')) screen = <Sabotage g={g} />;
   else if (s.phase === 'discuss' || s.phase === 'vote' || (s.phase === 'reveal' && s.mode === 'impostor')) screen = <Impostor g={g} />;
   else if (s.phase === 'generating') screen = <Generating g={g} />;
   else if (s.phase === 'guess') screen = <Guess g={g} />;

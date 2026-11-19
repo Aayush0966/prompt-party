@@ -73,7 +73,9 @@ export default function Write({ g }: { g: GameApi }) {
         ? `Round ${s.round} · Describe what you see`
         : s.mode === 'classic'
           ? 'Round 1 · Start your album'
-          : 'This round’s challenge';
+          : s.mode === 'sabotage'
+            ? 'This round’s theme — prompt anything related to it'
+            : 'This round’s challenge';
 
   const cardTitle =
     s.mode === 'impostor'
@@ -156,7 +158,7 @@ export default function Write({ g }: { g: GameApi }) {
               {s.mode === 'impostor'
                 ? 'Show your word through the image. Discuss the odd image out afterward.'
                 : s.mode === 'sabotage'
-                  ? 'A friend will secretly add a cursed twist to your prompt.'
+                  ? 'Prompt anything on the theme. The AI will secretly sabotage one player’s image — it could be yours.'
                   : isDescribe
                     ? 'The AI will generate the next picture from your description.'
                     : 'A friend will see only the picture and try to describe it.'}

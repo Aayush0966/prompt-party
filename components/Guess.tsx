@@ -108,11 +108,11 @@ export default function Guess({ g }: { g: GameApi }) {
           </>
         ) : isMine ? (
           <p className="chunk px-4 py-4 text-center text-lg font-extrabold">
-            {s.mode === 'sabotage' ? 'You sabotaged this one. Keep a straight face!' : 'You wrote this one. Stay quiet while everyone else guesses.'}
+            {'You wrote this one. Stay quiet while everyone else guesses.'}
           </p>
         ) : (
           <>
-            <h2 className="text-center font-display text-3xl">{s.mode === 'sabotage' ? 'Who added the twist?' : 'Who wrote this prompt?'}</h2>
+            <h2 className="text-center font-display text-3xl">Who wrote this prompt?</h2>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               {options.map((p: any) => (
                 <button

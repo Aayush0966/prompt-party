@@ -68,7 +68,7 @@ export default function Lobby({ g }: { g: GameApi }) {
 
       <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} />
 
-      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <ul className="grid min-h-0 grid-cols-2 gap-3 overflow-y-auto sm:grid-cols-4">
         {Array.from({ length: 8 }, (_, i) => {
           const p = s.players[i];
           return p ? (

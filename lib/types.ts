@@ -1,7 +1,7 @@
 export type GameMode = 'classic' | 'sabotage' | 'draw' | 'impostor';
-export interface PrivateRound { round: number; word?: string; prompts?: { owner: string; prompt: string }[] }
+export interface PrivateRound { round: number; word?: string }
 
-export type Phase = 'lobby' | 'sabotage' | 'discuss' | 'vote' | 'write' | 'generating' | 'guess' | 'reveal' | 'scores' | 'final';
+export type Phase = 'lobby' | 'discuss' | 'vote' | 'write' | 'generating' | 'guess' | 'reveal' | 'scores' | 'final';
 
 export type AlbumStepKind = 'prompt' | 'image' | 'description';
 
@@ -42,16 +42,27 @@ export interface RevealData {
   guesses: RevealGuess[];
   ownerPoints: number;
   fooled: number;
-  originalOwner?: string;
-  twist?: string;
   sketch?: string;
+}
+
+// Sabotage Party result, published only once the vote resolves: whose
+// image the AI secretly recreated, the prompt it actually used, and how
+// the Among Us-style vote went (voter id -> accused player id).
+export interface SabotageResult {
+  owner: string;
+  prompt: string;
+  aiPrompt: string;
+  twist: string;
+  caught: boolean;
+  accused: string | null;
+  votes: Record<string, string>;
 }
 
 export interface GameState {
   discussion: { id: string; player: string; text: string }[];
   mode: GameMode;
   gameId: string;
-  activeEntry: { owner: string; prompt: string; twist: string } | null;
+  sabotageResult: SabotageResult | null;
   choices: string[];
   imageOwners: Record<string, string>;
   impostorResult: { impostor: string; word: string; otherWord: string; caught: boolean; eliminated: string | null; votes: Record<string, string> } | null;

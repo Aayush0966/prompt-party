@@ -22,7 +22,7 @@ export default function Impostor({ g }: { g: GameApi }) {
     {/* Each picture is labelled with its maker from discussion onward: the
         discussion is about the odd picture AND who made it, and tapping a
         picture during voting votes for its maker. The secret words stay hidden. */}
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{s.gallery.map((id, i) => {
+    <div className="grid min-h-0 grid-cols-2 gap-3 overflow-y-auto sm:grid-cols-4">{s.gallery.map((id, i) => {
       const ownerId = s.imageOwners[id];
       const owner = ownerId ? player(ownerId) : undefined;
       const isMine = ownerId === g.meId;
