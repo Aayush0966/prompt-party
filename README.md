@@ -45,9 +45,9 @@ on the next deploy.
 ## How a game works
 
 1. The host creates a room. Friends join with the 4-letter code or the invite link, using a nickname only.
-2. 2 to 8 players, 3 rounds — Classic, Sabotage and Impostor need at least 3 players to start;
-   Draw Bad needs at least 2. Each round everyone writes a prompt for the same challenge in 60 seconds.
-   The round ends early once everyone locks in.
+2. 2 to 8 players, 3 rounds — every mode starts with at least 2 players. Each round
+   everyone writes a prompt for the same challenge (Sabotage Party: the round's theme)
+   in 60 seconds. The round ends early once everyone locks in.
 3. The host's browser calls `/api/generate` for every prompt in parallel.
 4. Pictures appear one at a time and anonymously. Everyone except the author picks who wrote it (15 seconds).
 5. Reveal shows the author and the prompt, then points.
@@ -124,7 +124,7 @@ lib/useRoomDraft.ts             Per-tab drafts (prompts, sketches, guesses, vote
 lib/supabase.ts                 Supabase client
 lib/util.ts                     Small shared utilities
 components/Draw.tsx             Draw Bad canvas screen
-components/Sabotage.tsx         Sabotage target/twist screen
+components/Sabotage.tsx         Sabotage discussion, Among Us voting and voter-board screen
 components/Impostor.tsx         Impostor discussion and voting screens
 components/Write.tsx            Prompt-writing screen
 components/Guess.tsx            Guessing screen
@@ -186,24 +186,35 @@ exceptions for the host: on the between-rounds scores screen, picking a
 different mode ends the current game and returns everyone to the lobby with
 that mode selected, and on the winner screen the host can pick the next
 game's mode before pressing Play again. Pressing Enter in a text box (prompt,
-description, twist, nickname) locks it in / submits it, just like the
+description, nickname) locks it in / submits it, just like the
 on-screen button; Shift+Enter still adds a new line in the prompt box. Every
 mode is playable by 2–8 players. The app shell is exactly the viewport height
 (100dvh) and the page never scrolls: each screen fits itself to the visible
 height and reflows when the viewport changes; the one long view, the Classic
 album reveal, scrolls inside its own bounded area (guests still mirror the
-host's position inside that area). All modes use the
+host's position inside that area), and tall blocks such as picture grids,
+seat grids and voter boards are bounded the same way so nothing can overlap
+or push controls off-screen. The leaderboard's rows are absolutely
+positioned for their score animation, so the board itself is flex-fixed
+(shrink-0) — it can never be compressed into the block below it. All modes use the
 same nickname-only rooms, player limits, host timer, leaderboard, three-round
 structure, and confetti finish. Classic retains the rules and scoring above.
 
-- **Sabotage Party:** write for 60 seconds, then secretly select another player's
-  prompt and add a preset or custom twist (up to 60 characters) in 25 seconds.
-  Each player makes one sabotage; each prompt can be targeted by at most one
-  saboteur. Every sabotage becomes its own image. The original author, prompt,
-  and twist stay hidden until reveal — guessing only asks who added the twist.
-  Correct guesses earn 100–150 points; a sabotage nobody identifies earns its
-  saboteur 100. Missing prompts and sabotages receive automatic fallbacks when
-  time expires; automatic entries earn no owner points.
+- **Sabotage Party:** each round deals a broad theme (Cartoon, Outer space,
+  Dinosaurs…) and everyone writes a prompt on it in 60 seconds. The AI then
+  secretly picks one player's prompt completely at random — the pick is
+  mandatory, uniform, and made before any image is generated, so it can never
+  be skipped or influenced — rewrites it with its own secret alteration and
+  recreates that image from its own prompt. Every other image is generated
+  from its maker's exact prompt. The party then discusses the labelled images
+  in the party chat and votes Among Us-style for whose image was sabotaged:
+  anyone can vote for anyone, including themselves, and the reveal shows each
+  player's card with the icons of everyone who voted for them. If the
+  sabotaged player is the unique top vote, every correct voter earns 200; a
+  wrong accusation or a tie lets the sabotage slip through and the sabotaged
+  player earns 300. The pick, the AI's prompt and its alteration stay
+  host-side secrets until the vote resolves. Missing prompts receive
+  automatic fallbacks when time expires.
 - **Draw Bad, AI Ruins It:** each player receives a different secret subject as
   their drawing challenge. Draw on the touch/mouse/pen canvas in 20 seconds, using
   colors, brush sizes, clear, and eraser. The canvas submits automatically at the
@@ -265,24 +276,22 @@ npm run build
 Tests use a simulated clock and mocked providers (Workers AI, Pollinations, the GPU relay); they
 never send paid AI calls. Relay logic is tested directly in `relay/src/core.ts`.
 
-### Refresh and sabotage recovery
+### Refresh and recovery
 
-The host saves room membership, mode, private assignments, prompts, twists,
-images, guesses, scores, and absolute timer deadlines on every phase change,
+The host saves room membership, mode, private assignments, prompts, the
+sabotage pick and result, images, guesses, scores, and absolute timer deadlines on every phase change,
 submission, and vote (and at most once a second otherwise, to keep the
 session-storage checkpoint small). Refreshing restores the saved engine and
 re-arms its current phase. An interrupted image generation batch is retried; a
 stuck generation is skipped automatically after 150 seconds, or sooner by the
 host's Skip button in the Generating screen. Player tabs remember the room code
-and nickname and automatically rejoin. Prompt drafts, sketch drafts, twist
-choices, guesses, and votes survive refresh in that same tab. Explicit Leave
+and nickname and automatically rejoin. Prompt drafts, sketch drafts,
+guesses, and votes survive refresh in that same tab. Explicit Leave
 clears room recovery and its drafts. This uses browser session storage, so
 clearing browser storage or closing the tab ends that tab's recovery session.
 
-Sabotage now preselects a valid target and previews the original prompt with the
-chosen twist. Missing private prompt messages are automatically requested again,
-with a visible retry button. Sabotage submissions retry until acknowledged by the
-host or the phase expires. Late submissions from an earlier round are rejected.
+Votes retry until acknowledged by the host or the phase expires. Late
+submissions from an earlier round are rejected.
 On wider screens, hosting and joining have separate panels, with joining on the right.
 
 ### Leaving and invite links

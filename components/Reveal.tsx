@@ -64,7 +64,7 @@ function RoundReveal({ g }: { g: GameApi }) {
           <div className="chunk flex animate-rise items-center gap-3 p-3" style={{ animationDelay: '200ms' }}>
             {owner && <Avatar index={owner.avatar} size={64} className="animate-pop" />}
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold text-ink/70">{s.mode === 'sabotage' ? 'Sabotaged by' : s.mode === 'draw' ? 'Drawn by' : 'Written by'}</p>
+              <p className="text-sm font-bold text-ink/70">{s.mode === 'draw' ? 'Drawn by' : 'Written by'}</p>
               <p className="truncate font-display text-3xl leading-tight">{owner?.name ?? 'Someone'}</p>
             </div>
             {r.ownerPoints > 0 && (
@@ -79,7 +79,6 @@ function RoundReveal({ g }: { g: GameApi }) {
             style={{ animationDelay: '400ms' }}
           >
             &ldquo;{r.prompt}&rdquo;
-            {r.twist && <span className="mt-2 block text-base">Original by {byId(r.originalOwner || '')?.name ?? 'Someone'}. Twist: {r.twist}</span>}
             {r.sketch && <img src={r.sketch} alt="Original rough sketch" className="mt-3 aspect-square w-full rounded-xl border-[3px] border-ink" />}
           </blockquote>
         </div>

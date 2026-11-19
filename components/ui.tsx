@@ -196,7 +196,7 @@ export function Leaderboard({
   const max = Math.max(1, ...players.map(scoreOf));
 
   return (
-    <ol className="relative w-full" style={{ height: sorted.length * ROW }}>
+    <ol className="relative w-full shrink-0" style={{ height: sorted.length * ROW }}>
       {players.map((p) => {
         const rank = sorted.findIndex((s) => s.id === p.id);
         const gained = delta[p.id] || 0;

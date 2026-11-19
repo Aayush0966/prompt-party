@@ -24,7 +24,7 @@ export default function Final({ g }: { g: GameApi }) {
   };
 
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col items-center gap-4 overflow-hidden px-4 py-4">
+    <div className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col items-center gap-4 overflow-y-auto px-4 py-4">
       <Confetti />
       {s.round < s.totalRounds && (
         <p className="chunk p-3 font-bold">
@@ -36,7 +36,7 @@ export default function Final({ g }: { g: GameApi }) {
 
       {isClassic ? (
         <>
-          <section className="flex flex-col items-center gap-4 pt-10 text-center">
+          <section className="flex shrink-0 flex-col items-center gap-3 pt-6 text-center">
             <span className="text-6xl" aria-hidden>📞</span>
             <h1 className="font-display text-[clamp(2.4rem,10vw,4.2rem)] leading-[.95]">What a chain!</h1>
             <p className="text-lg font-bold">All albums complete. Ready for another round?</p>
@@ -52,32 +52,32 @@ export default function Final({ g }: { g: GameApi }) {
         </>
       ) : (
         <>
-          <section className="flex flex-col items-center gap-3 pt-10 text-center">
+          <section className="flex shrink-0 flex-col items-center gap-2 pt-8 text-center">
             <div className="flex flex-wrap items-end justify-center gap-4">
               {winners.map((w) => (
                 <div key={w.id} className="relative">
-                  <span className="absolute -top-14 left-1/2 -translate-x-1/2 animate-crown text-7xl" aria-hidden>
+                  <span className="absolute -top-10 left-1/2 -translate-x-1/2 animate-crown text-6xl" aria-hidden>
                     👑
                   </span>
-                  <Avatar index={w.avatar} size={tie ? 100 : 148} ring />
+                  <Avatar index={w.avatar} size={tie ? 88 : 120} ring />
                 </div>
               ))}
             </div>
-            <p className="mt-4 text-lg font-extrabold">{tie ? "It's a tie" : 'Winner'}</p>
-            <h1 className="font-display text-[clamp(2.6rem,11vw,4.6rem)] leading-[.95]">{winnersLabel}</h1>
-            <p className="chunk rounded-full px-5 py-1.5 font-display text-2xl shadow-chunk-sm">{top} points</p>
+            <p className="mt-2 text-lg font-extrabold">{tie ? "It's a tie" : 'Winner'}</p>
+            <h1 className="font-display text-[clamp(2.4rem,9vw,3.8rem)] leading-[.95]">{winnersLabel}</h1>
+            <p className="chunk rounded-full px-5 py-1 font-display text-xl shadow-chunk-sm">{top} points</p>
           </section>
 
           <Leaderboard players={s.players} animate={false} meId={g.meId} />
         </>
       )}
 
-      <div className="mt-auto flex w-full flex-col items-center gap-3 pb-3">
+      <div className="mt-auto flex w-full shrink-0 flex-col items-center gap-3 pb-1">
         {/* The game is over, so the host can line up a different mode for
             the next game right here on the winner screen. Guests see the
             pick the host makes. */}
         <div className="w-full max-w-sm">
-          <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} hideRules />
+          <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} hideRules compact />
           {g.isHost && <p className="mt-2 text-center text-xs font-bold text-ink/65">Pick a different mode for the next game, then hit Play again.</p>}
         </div>
         {g.isHost ? (

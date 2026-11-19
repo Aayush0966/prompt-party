@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { fixture } = require('../support/engine-fixture.cjs');
 const { SAMPLE_SKETCH: sketch } = require('../support/fakes.cjs');
 const { SUBJECTS } = require('../../lib/modes.ts');
+const { SABOTAGE_THEMES } = require('../../lib/challenges.ts');
 
 test('Classic runs as a Gartic Phone chain: 3 players produce 3 albums with prompt -> image -> description -> image', async () => {
   const f = fixture('classic', 3);
@@ -160,36 +161,51 @@ test('Classic timeout submits draft if present, re-deals if empty, and re-deals 
   }
 });
 
-test('Sabotage privately offers other prompts, preserves original and twist, rewards undetected sabotage', async () => {
+test('Sabotage deals a theme, the AI secretly recreates one random image, and the party votes Among Us-style', async () => {
   const f = fixture('sabotage');
   try {
     f.engine.start(); f.engine.setMode('classic');
     assert.equal(f.engine.snapshot().mode, 'sabotage');
+    // A broad theme is dealt publicly; players prompt anything on it.
+    const theme = f.engine.snapshot().challenge;
+    assert.ok(SABOTAGE_THEMES.includes(theme), `theme ${theme} comes from the theme list`);
     f.ids.forEach(id => f.engine.prompt(id, `${id} dragon`));
-    assert.equal(f.engine.snapshot().phase, 'sabotage');
-    assert.equal(f.engine.snapshot().duration, 25000);
-    f.ids.forEach((id, i) => {
-      assert.ok(f.secret(id).prompts.every(p => p.owner !== id));
-      f.engine.sabotage(id, id, 'self');
-      assert.ok(!f.engine.snapshot().submitted.includes(id));
-      f.engine.sabotage(id, f.ids[(i + 1) % 3], 'made of cheese');
-    });
     await f.advance(900);
-    assert.ok(f.requests.every(r => r.prompt.endsWith(', made of cheese')));
-    const s = f.engine.snapshot(), image = s.gallery[0], owner = f.owner(image);
-    // The sabotage answer (original author + twist) must stay hidden while
-    // guessing — it is only revealed afterwards.
-    assert.equal(s.activeEntry, null);
-    assert.ok(!JSON.stringify(s).includes('originalOwner'));
-    const others = f.ids.filter(id => id !== owner);
-    others.forEach(id => f.engine.guess(id, image, others.find(other => other !== id)));
-    await f.advance(700);
-    assert.equal(f.engine.snapshot().reveal.ownerPoints, 100);
-    assert.equal(f.engine.snapshot().reveal.twist, 'made of cheese');
-    assert.equal(f.engine.snapshot().activeEntry.twist, 'made of cheese');
-    assert.notEqual(f.engine.snapshot().activeEntry.owner, owner);
-    f.engine.skip(); await f.advance(15000);
-    assert.equal(f.engine.snapshot().phase, 'reveal');
+    assert.equal(f.engine.snapshot().phase, 'discuss');
+    // Exactly one generation request differs from its maker's exact
+    // prompt: that is the AI's own rewrite of the selected player.
+    const odd = f.requests.filter(r => !f.ids.some(id => r.prompt === `${id} dragon`));
+    assert.equal(odd.length, 1, 'exactly one image is recreated from an AI prompt');
+    const owner = f.ids.find(id => odd[0].prompt.startsWith(`${id} dragon, `));
+    assert.ok(owner, 'the recreated image belongs to a real player');
+    const twist = odd[0].prompt.slice(`${owner} dragon, `.length);
+    assert.ok(twist.length > 0);
+    // The pick stays secret while discussing and voting: no result, and
+    // the twist appears nowhere in the public snapshot.
+    const during = f.engine.snapshot();
+    assert.equal(during.sabotageResult, null);
+    assert.ok(!JSON.stringify(during).includes(twist), 'the AI alteration must not leak before the reveal');
+    assert.deepEqual(Object.values(during.imageOwners).sort(), [...f.ids].sort(), 'every image is labelled with its maker');
+    // Discussion chat is open in the discuss phase.
+    assert.equal(f.engine.chat('p0', 'picture 2 looks off-theme'), true);
+    assert.equal(f.engine.snapshot().discussion.length, 1);
+    f.engine.skip();
+    assert.equal(f.engine.snapshot().phase, 'vote');
+    // Among Us rules: anyone can vote for anyone, including themselves.
+    assert.equal(f.engine.vote(owner, owner), true, 'self-votes are allowed');
+    f.ids.filter(id => id !== owner).forEach(id => f.engine.vote(id, owner));
+    const s = f.engine.snapshot();
+    assert.equal(s.phase, 'reveal');
+    assert.equal(s.sabotageResult.owner, owner);
+    assert.equal(s.sabotageResult.caught, true);
+    assert.equal(s.sabotageResult.accused, owner);
+    assert.equal(s.sabotageResult.prompt, `${owner} dragon`);
+    assert.equal(s.sabotageResult.aiPrompt, odd[0].prompt);
+    assert.deepEqual(s.sabotageResult.votes, Object.fromEntries(f.ids.map(id => [id, owner])));
+    // Every correct voter earns 200.
+    s.players.forEach(pl => assert.equal(pl.score, 200, `${pl.id} voted right`));
+    f.engine.skip();
+    assert.equal(f.engine.snapshot().phase, 'scores');
   } finally { f.restore(); }
 });
 
@@ -304,13 +320,12 @@ test('Timeouts auto-complete submissions and reconnect replays private state', a
         assert.ok(f.messages.slice(before).some(m => m.t === 'private' && m.to === 'p1'));
       }
       await f.advance(mode === 'draw' ? 32500 : 62500);
-      if (mode === 'sabotage') { assert.equal(f.engine.snapshot().phase, 'sabotage'); await f.advance(27500); }
       await f.advance(900);
       if (mode === 'classic') {
         assert.equal(f.engine.snapshot().phase, 'write');
         assert.equal(f.engine.snapshot().round, 2);
       } else {
-        assert.equal(f.engine.snapshot().phase, mode === 'impostor' ? 'discuss' : 'guess');
+        assert.equal(f.engine.snapshot().phase, mode === 'impostor' || mode === 'sabotage' ? 'discuss' : 'guess');
       }
     } finally { f.restore(); }
   }
@@ -385,35 +400,56 @@ test('Every mode starts with two players and none starts with one', async () => 
   } finally { classic.restore(); }
 });
 
-test('Two saboteurs cannot curse the same victim', async () => {
-  const f = fixture('sabotage');
-  try {
-    f.engine.start(); f.ids.forEach(id => f.engine.prompt(id, `${id} dragon`));
-    assert.equal(f.engine.snapshot().phase, 'sabotage');
-    assert.equal(f.engine.sabotage('p0', 'p1', 'on fire'), true);
-    assert.equal(f.engine.sabotage('p1', 'p1', 'made of cheese'), false);
-    assert.ok(!f.engine.snapshot().submitted.includes('p1'));
-    assert.equal(f.engine.sabotage('p1', 'p2', 'made of cheese'), true);
-  } finally { f.restore(); }
+test('Sabotage selection is mandatory and random: exactly one recreation every round, and the pick varies', async () => {
+  const picks = new Set();
+  for (let trial = 0; trial < 24; trial++) {
+    const f = fixture('sabotage');
+    try {
+      f.engine.start();
+      f.ids.forEach(id => f.engine.prompt(id, `${id} dragon`));
+      await f.advance(900);
+      assert.equal(f.engine.snapshot().phase, 'discuss', 'the round always reaches discussion');
+      const odd = f.requests.filter(r => !f.ids.some(id => r.prompt === `${id} dragon`));
+      assert.equal(odd.length, 1, 'exactly one image is recreated every round — the pick cannot be skipped');
+      const owner = f.ids.find(id => odd[0].prompt.startsWith(`${id} dragon, `));
+      assert.ok(owner);
+      picks.add(owner);
+    } finally { f.restore(); }
+  }
+  assert.ok(picks.size > 1, `the AI pick must vary across rounds (saw ${[...picks].join(',')})`);
 });
 
-test('Auto-generated sabotage entries earn no owner points', async () => {
+test('A missed or tied sabotage vote pays the sabotaged player 300', async () => {
+  // Wrong unique accusation: the party accuses an innocent player.
   const f = fixture('sabotage');
   try {
     f.engine.start(); f.ids.forEach(id => f.engine.prompt(id, `${id} dragon`));
-    f.engine.sabotage('p0', 'p1', 'on fire');
-    await f.advance(27500 + 900);
-    assert.equal(f.engine.snapshot().phase, 'guess');
-    for (let i = 0; i < 3; i++) {
-      const s = f.engine.snapshot(), image = s.gallery[s.current], owner = f.owner(image);
-      const others = f.ids.filter(id => id !== owner);
-      others.forEach(id => f.engine.guess(id, image, others.find(other => other !== id)));
-      await f.advance(700);
-      const expected = owner === 'p0' ? 100 : 0;
-      assert.equal(f.engine.snapshot().reveal.ownerPoints, expected, `entry owned by ${owner}`);
-      f.engine.skip();
-    }
+    await f.advance(900);
+    const odd = f.requests.filter(r => !f.ids.some(id => r.prompt === `${id} dragon`));
+    const owner = f.ids.find(id => odd[0].prompt.startsWith(`${id} dragon, `));
+    const innocent = f.ids.find(id => id !== owner);
+    f.engine.skip();
+    f.ids.forEach(id => f.engine.vote(id, innocent));
+    const s = f.engine.snapshot();
+    assert.equal(s.sabotageResult.caught, false);
+    assert.equal(s.sabotageResult.accused, innocent);
+    assert.equal(s.players.find(p => p.id === owner).score, 300, 'undetected sabotage pays the sabotaged player');
+    assert.ok(s.players.filter(p => p.id !== owner).every(p => p.score === 0));
   } finally { f.restore(); }
+  // Three-way tie: nobody is accused, sabotage slips through.
+  const g = fixture('sabotage');
+  try {
+    g.engine.start(); g.ids.forEach(id => g.engine.prompt(id, `${id} dragon`));
+    await g.advance(900);
+    const odd = g.requests.filter(r => !g.ids.some(id => r.prompt === `${id} dragon`));
+    const owner = g.ids.find(id => odd[0].prompt.startsWith(`${id} dragon, `));
+    g.engine.skip();
+    g.ids.forEach((id, i) => g.engine.vote(id, g.ids[i]));
+    const s = g.engine.snapshot();
+    assert.equal(s.sabotageResult.accused, null, 'a tie accuses nobody');
+    assert.equal(s.sabotageResult.caught, false);
+    assert.equal(s.players.find(p => p.id === owner).score, 300);
+  } finally { g.restore(); }
 });
 
 test('Reset during generation does not resurrect the game', async () => {
@@ -551,12 +587,12 @@ test('Locking in starts silent background generation immediately in every mode w
         f.engine.sketch('p2', sketch);
       } else if (mode === 'sabotage') {
         f.ids.forEach((id) => f.engine.prompt(id, `${id} dragon`));
-        assert.equal(f.requests.length, 0, 'sabotage waits until twist is locked in');
-        f.engine.sabotage('p0', 'p1', 'on fire');
-        assert.equal(f.requests.length, 1, 'sabotage pre-generates immediately when twist locks in');
-        assert.equal(f.engine.snapshot().phase, 'sabotage');
-        f.engine.sabotage('p1', 'p2', 'made of cheese');
-        f.engine.sabotage('p2', 'p0', 'in space');
+        // Each lock-in pre-generates the clean image (3 fetches); the last
+        // lock-in also starts the round's generation, which immediately
+        // fetches the one AI-recreated image with the AI's own prompt.
+        assert.equal(f.requests.length, 4, 'sabotage pre-generates clean images on lock-in, then fetches the recreated one');
+        assert.equal(f.requests.filter((r) => f.ids.some((id) => r.prompt === `${id} dragon`)).length, 3, 'pre-generation uses exact prompts');
+        assert.equal(f.engine.snapshot().phase, 'generating');
       } else {
         f.engine.prompt('p0', 'a castle');
         assert.equal(f.requests.length, 1, `${mode} pre-generates immediately on lock-in`);
@@ -565,8 +601,15 @@ test('Locking in starts silent background generation immediately in every mode w
         f.engine.prompt('p2', 'a cat');
       }
       await f.advance(900);
-      assert.equal(f.requests.length, 3, `${mode} reuses background jobs without duplicate fetches`);
-      assert.equal(f.engine.snapshot().phase, mode === 'classic' ? 'write' : mode === 'impostor' ? 'discuss' : 'guess');
+      if (mode === 'sabotage') {
+        // The two clean images reuse their pre-generated jobs; only the
+        // AI-recreated image needs one extra fetch with the AI prompt.
+        assert.equal(f.requests.length, 4, 'sabotage reuses clean pre-generation and fetches only the recreated image');
+        assert.equal(f.requests.filter((r) => !f.ids.some((id) => r.prompt === `${id} dragon`)).length, 1);
+      } else {
+        assert.equal(f.requests.length, 3, `${mode} reuses background jobs without duplicate fetches`);
+      }
+      assert.equal(f.engine.snapshot().phase, mode === 'classic' ? 'write' : mode === 'impostor' || mode === 'sabotage' ? 'discuss' : 'guess');
     } finally { f.restore(); }
   }
 });
