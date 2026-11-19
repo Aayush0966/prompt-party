@@ -143,6 +143,13 @@ test('App shell fits the viewport height and the page never scrolls', () => {
   assert.ok(reveal.includes('scrollRef'), 'classic reveal scrolls its own bounded area');
   const modes = require('../../lib/modes.ts');
   assert.ok(Object.values(modes.MIN_PLAYERS_BY_MODE).every((n) => n === 2), 'every mode starts with 2 players');
+  const uiSrc = fs.readFileSync(path.join(root, 'components', 'ui.tsx'), 'utf8');
+  assert.ok(uiSrc.includes('galleryColsClass'), 'galleries size their columns by picture count');
+  const sabSrc = fs.readFileSync(path.join(root, 'components', 'Sabotage.tsx'), 'utf8');
+  assert.ok(!sabSrc.includes('secretly recreated by the AI from its own prompt'), 'sabotage carries no description paragraph');
+  assert.ok(sabSrc.includes('speaker?.avatar'), 'sabotage chat shows the speaker avatar');
+  const impSrc = fs.readFileSync(path.join(root, 'components', 'Impostor.tsx'), 'utf8');
+  assert.ok(impSrc.includes('speaker?.avatar') && impSrc.includes('Your word:'), 'impostor chat shows avatars and keeps the word chip');
   const homeSrc = fs.readFileSync(path.join(root, 'components', 'Home.tsx'), 'utf8');
   assert.ok(homeSrc.includes('m-auto') && homeSrc.includes('shrink-0') && homeSrc.includes('hideRules'), 'home centres safely: content can never shrink-wrap and paint over the caption');
   const lobby = fs.readFileSync(path.join(root, 'components', 'Lobby.tsx'), 'utf8');

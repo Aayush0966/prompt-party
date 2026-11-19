@@ -72,7 +72,7 @@ export default function Lobby({ g }: { g: GameApi }) {
             </Button>
           </section>
 
-          <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} />
+          <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} hideRules />
         </div>
 
         <section className="flex flex-col gap-3 lg:min-h-0 lg:flex-1" aria-label="Players">

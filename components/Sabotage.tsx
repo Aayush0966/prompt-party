@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRoomDraft } from '@/lib/useRoomDraft';
 import type { GameApi } from '@/lib/useGame';
-import { Avatar, Button, MiniBoard, TimerRing } from './ui';
+import { Avatar, Button, MiniBoard, TimerRing, galleryColsClass } from './ui';
 
 // Sabotage Party, reworked: the round deals a theme, everyone prompts on
 // it, and the AI secretly picks ONE prompt at random, rewrites it in its
@@ -29,7 +29,7 @@ export default function Sabotage({ g }: { g: GameApi }) {
   // During the vote the pictures themselves are the vote buttons — there
   // is deliberately no second set of name buttons duplicating them.
   const gallery = (
-    <div className="grid min-h-0 flex-1 grid-cols-2 content-start gap-3 overflow-y-auto sm:grid-cols-4">{s.gallery.map((id, i) => {
+    <div className={`grid min-h-0 flex-1 ${galleryColsClass(s.gallery.length)} content-start gap-3 overflow-y-auto`}>{s.gallery.map((id, i) => {
       const ownerId = s.imageOwners[id];
       const owner = ownerId ? player(ownerId) : undefined;
       const isMine = ownerId === g.meId;
@@ -79,12 +79,11 @@ export default function Sabotage({ g }: { g: GameApi }) {
       </div>
     ) : (
       <>
-        <p className="chunk p-4 font-bold">One of these images was secretly recreated by the AI from its own prompt — the rest are exactly what their makers asked for. {s.phase === 'discuss' ? 'Discuss, then vote when the timer ends.' : 'Tap the image you think it is. Anyone can vote for anyone — even themselves.'}</p>
         <div className="flex min-h-0 flex-1 flex-col gap-3 xl:flex-row">
           {gallery}
           <section className="chunk flex flex-col gap-3 p-3 xl:w-[380px] xl:shrink-0" aria-label="Round discussion">
             <h2 className="font-display text-2xl">Party chat</h2>
-            <ol ref={chatRef} className="flex max-h-32 flex-col gap-2 overflow-y-auto break-words xl:max-h-none xl:min-h-0 xl:flex-1" aria-live="polite">{s.discussion.length === 0 && <li className="font-bold text-ink/55">No messages yet — start the accusations!</li>}{s.discussion.map(m => <li key={m.id}><strong>{player(m.player)?.name}: </strong>{m.text}</li>)}</ol>
+            <ol ref={chatRef} className="flex max-h-32 flex-col gap-2 overflow-y-auto break-words xl:max-h-none xl:min-h-0 xl:flex-1" aria-live="polite">{s.discussion.length === 0 && <li className="font-bold text-ink/55">No messages yet — start the accusations!</li>}{s.discussion.map(m => { const speaker = player(m.player); return <li key={m.id} className="flex items-start gap-2"><Avatar index={speaker?.avatar ?? 0} size={22} className="mt-0.5 shrink-0" /><p className="min-w-0"><strong>{speaker?.name}: </strong>{m.text}</p></li>; })}</ol>
             <form className="flex gap-2" onSubmit={e => { e.preventDefault(); if (voting || !message.trim()) return; g.sendChat(message); setMessage(''); }}><input aria-label="Discussion message" className="field min-w-0" maxLength={200} value={message} disabled={voting} onChange={e => setMessage(e.target.value)} placeholder={voting ? 'Chat paused' : 'Which one is fake?'} /><Button small type="submit" disabled={voting || !message.trim()}>Send</Button></form>
             {voting && <p className="text-sm font-bold text-ink/70">Voting is open — chat is paused until the reveal.</p>}
           </section>
