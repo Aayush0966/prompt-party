@@ -93,7 +93,7 @@ export default function Final({ g }: { g: GameApi }) {
               the next game right here on the winner screen. Guests see the
               pick the host makes. */}
           <div className="w-full max-w-sm lg:max-w-none">
-            <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} hideRules compact />
+            <ModeSelect value={s.nextMode ?? s.mode} onChange={g.isHost ? g.setMode : undefined} hideRules compact />
             {g.isHost && <p className="mt-2 text-center text-xs font-bold text-ink/65">Pick a different mode for the next game, then hit Play again.</p>}
           </div>
           <div className="mt-auto flex w-full flex-col items-center pb-1">

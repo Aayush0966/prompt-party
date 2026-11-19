@@ -185,7 +185,10 @@ selection is broadcast to everyone and locks when play begins — with two
 exceptions for the host: on the between-rounds scores screen, picking a
 different mode ends the current game and returns everyone to the lobby with
 that mode selected, and on the winner screen the host can pick the next
-game's mode before pressing Play again. Pressing Enter in a text box (prompt,
+game's mode before pressing Play again. The pick is stored separately
+(nextMode) from the finished game's mode, so the winner screen keeps
+showing the winners and leaderboard for every pick — Classic included —
+and Play Again applies the pick as the new game starts. Pressing Enter in a text box (prompt,
 description, nickname) locks it in / submits it, just like the
 on-screen button; Shift+Enter still adds a new line in the prompt box. Every
 mode is playable by 2–8 players. The app shell is exactly the viewport height
