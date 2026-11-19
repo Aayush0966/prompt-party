@@ -181,7 +181,13 @@ or slow costs the game nothing: after 25 seconds the game moves on to the next p
 ## Party modes
 
 The host selects a mode while creating a room, or changes it in the lobby. The
-selection is broadcast to everyone and locks when play begins. All modes use the
+selection is broadcast to everyone and locks when play begins — with two
+exceptions for the host: on the between-rounds scores screen, picking a
+different mode ends the current game and returns everyone to the lobby with
+that mode selected, and on the winner screen the host can pick the next
+game's mode before pressing Play again. Pressing Enter in a text box (prompt,
+description, twist, nickname) locks it in / submits it, just like the
+on-screen button; Shift+Enter still adds a new line in the prompt box. All modes use the
 same nickname-only rooms, player limits, host timer, leaderboard, three-round
 structure, and confetti finish. Classic retains the rules and scoring above.
 
@@ -196,13 +202,13 @@ structure, and confetti finish. Classic retains the rules and scoring above.
 - **Draw Bad, AI Ruins It:** each player receives a different secret subject as
   their drawing challenge. Draw on the touch/mouse/pen canvas in 20 seconds, using
   colors, brush sizes, clear, and eraser. The canvas submits automatically at the
-  deadline. The AI turns the sketch into a vague, realistic image — soft-focus,
-  hazy and indistinct, so the subject is hard to make out — without knowing the
-  word. Others choose the intended subject from four options, and all four are
+  deadline. The AI turns the sketch into a clear, realistic image — sharp focus
+  and highly detailed, with the subject large and fully visible — without
+  knowing the word. Others choose the intended subject from four options, and all four are
   drawn from a single hand-curated lookalike cluster in `lib/modes.ts`
   (`SUBJECT_CLUSTERS`): subjects that share a silhouette, habitat or function
   and a similar level of familiarity, so every option is equally plausible for
-  the vague picture and no option stands out as the odd one out. Correct guesses
+  the picture and no option stands out as the odd one out. Correct guesses
   earn 100–150 points; an unguessed drawing earns its creator 100. Reveal shows
   the subject and original sketch beside the finished image. A player who draws
   nothing gets no picture when others did; if nobody draws at all, everyone

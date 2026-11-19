@@ -2,6 +2,7 @@
 
 import type { GameApi } from '@/lib/useGame';
 import { clearDraftsForRoom, bumpGameEpoch } from '@/lib/useRoomDraft';
+import ModeSelect from './ModeSelect';
 import { Avatar, Button, Confetti, Leaderboard, Dots } from './ui';
 
 export default function Final({ g }: { g: GameApi }) {
@@ -72,6 +73,13 @@ export default function Final({ g }: { g: GameApi }) {
       )}
 
       <div className="mt-auto flex w-full flex-col items-center gap-3 pb-3">
+        {/* The game is over, so the host can line up a different mode for
+            the next game right here on the winner screen. Guests see the
+            pick the host makes. */}
+        <div className="w-full max-w-sm">
+          <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} hideRules />
+          {g.isHost && <p className="mt-2 text-center text-xs font-bold text-ink/65">Pick a different mode for the next game, then hit Play again.</p>}
+        </div>
         {g.isHost ? (
           <Button tone="mint" onClick={playAgain} className="w-full max-w-sm">
             Play again

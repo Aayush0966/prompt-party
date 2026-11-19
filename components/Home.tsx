@@ -20,7 +20,12 @@ export default function Home({ g }: { g: GameApi }) {
   const nameOk = name.trim().length > 0;
   const codeOk = /^[A-Z]{4}$/.test(code);
   const remember = () => localStorage.setItem('pp_name', name.trim());
-  const steps = mode === 'classic' ? ['Write your own prompt', 'Describe the image you get', 'Watch the chain reveal'] : mode === 'draw' ? ['Draw a doodle', 'AI makes it vague', 'Guess the subject'] : mode === 'sabotage' ? ['Write a prompt', 'Add a secret twist', 'Find the saboteur'] : ['Get a secret word', 'Make AI art', 'Find the impostor'];
+  const create = () => { if (!nameOk || g.busy) return; remember(); setAction('host'); void g.createRoom(name.trim(), mode); };
+  const join = () => { if (!nameOk || !codeOk || g.busy) return; remember(); setAction('join'); void g.joinRoom(code, name.trim()); };
+  // Enter in the nickname box submits whatever is ready: join when a full
+  // room code has been typed, otherwise create a room as host.
+  const nicknameEnter = () => { if (codeOk) join(); else create(); };
+  const steps = mode === 'classic' ? ['Write your own prompt', 'Describe the image you get', 'Watch the chain reveal'] : mode === 'draw' ? ['Draw a doodle', 'AI makes it clear', 'Guess the subject'] : mode === 'sabotage' ? ['Write a prompt', 'Add a secret twist', 'Find the saboteur'] : ['Get a secret word', 'Make AI art', 'Find the impostor'];
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col justify-center gap-6 px-4 py-8 sm:px-8 sm:py-10">
@@ -39,7 +44,7 @@ export default function Home({ g }: { g: GameApi }) {
 
       <div className="chunk flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:gap-5 sm:px-6">
         <label htmlFor="nick" className="shrink-0 text-lg font-extrabold">First, your nickname</label>
-        <input id="nick" className="field sm:max-w-sm" value={name} maxLength={14} autoComplete="nickname" placeholder="Captain Noodle" onChange={e => { setName(e.target.value); g.clearError(); }} />
+        <input id="nick" className="field sm:max-w-sm" value={name} maxLength={14} autoComplete="nickname" placeholder="Captain Noodle" onChange={e => { setName(e.target.value); g.clearError(); }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); nicknameEnter(); } }} />
         <span className="text-sm font-bold text-ink/65">This is how your friends will see you.</span>
       </div>
 
@@ -49,14 +54,14 @@ export default function Home({ g }: { g: GameApi }) {
         <section className="chunk flex min-w-0 flex-col gap-5 p-5 sm:p-6" aria-labelledby="host-title">
           <header className="flex items-center gap-3"><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-[3px] border-ink bg-sun text-2xl" aria-hidden>👑</span><div><h2 id="host-title" className="font-display text-3xl">Host a party</h2><p className="text-sm font-bold text-ink/65">You pick the mode. Friends bring the chaos.</p></div></header>
           <ModeSelect value={mode} onChange={setMode} />
-          <Button tone="sun" disabled={!nameOk || g.busy} onClick={() => { remember(); setAction('host'); void g.createRoom(name.trim(), mode); }} className="w-full">{g.busy && action === 'host' ? 'Creating your room…' : 'Create a room →'}</Button>
+          <Button tone="sun" disabled={!nameOk || g.busy} onClick={create} className="w-full">{g.busy && action === 'host' ? 'Creating your room…' : 'Create a room →'}</Button>
           {!nameOk && <p className="-mt-3 text-center text-xs font-bold text-ink/65">Enter your nickname above to get started.</p>}
         </section>
 
         <aside className="flex min-w-0 flex-col gap-5 md:sticky md:top-6">
           <section className="chunk flex flex-col gap-5 p-5 sm:p-6" aria-labelledby="join-title">
             <header className="flex items-center gap-3"><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-[3px] border-ink bg-bubblegum text-2xl" aria-hidden>🎟️</span><div><h2 id="join-title" className="font-display text-3xl">Join friends</h2><p className="text-sm font-bold text-ink/65">Already got an invite? You’re in the right place.</p></div></header>
-            <form className="flex flex-col gap-3" onSubmit={e => { e.preventDefault(); if (nameOk && codeOk && !g.busy) { remember(); setAction('join'); void g.joinRoom(code, name.trim()); } }}>
+            <form className="flex flex-col gap-3" onSubmit={e => { e.preventDefault(); join(); }}>
               <label htmlFor="room-code" className="font-extrabold">Your 4-letter room code</label>
               <div className="flex items-stretch gap-3"><input id="room-code" aria-label="Room code" className="field min-w-0 !px-2 text-center font-display !text-3xl uppercase tracking-[0.2em]" value={code} maxLength={4} inputMode="text" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder="ABCD" onChange={e => { setCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, '')); g.clearError(); }} /><Button type="submit" tone="pink" className="!px-5" disabled={!nameOk || !codeOk || g.busy}>{g.busy && action === 'join' ? 'Joining…' : 'Join →'}</Button></div>
               <p className="text-xs font-bold text-ink/65">{!nameOk ? 'Add your nickname above, then enter your host’s code.' : 'The host chooses the mode. Just bring yourself.'}</p>

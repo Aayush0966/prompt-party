@@ -135,6 +135,14 @@ export default function Write({ g }: { g: GameApi }) {
             readOnly={done}
             value={text}
             onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              // Enter locks it in (same as the button); Shift+Enter keeps
+              // its usual meaning and adds a new line instead.
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                if (!done && !timedOut) submit();
+              }
+            }}
             placeholder={
               s.mode === 'impostor'
                 ? 'Describe your word without naming it…'
@@ -158,6 +166,7 @@ export default function Write({ g }: { g: GameApi }) {
           <Button tone="mint" disabled={!text.trim() || done || timedOut} onClick={submit} className="w-full">
             {done ? 'Locked in' : timedOut ? 'Time’s up — moving on…' : 'Lock it in'}
           </Button>
+          {!done && !timedOut && <p className="text-center text-xs font-bold text-ink/65">or press Enter to lock it in · Shift+Enter for a new line</p>}
           {timedOut && !done && (
             <p role="status" className="chunk p-3 text-center font-bold">
               Time’s up — moving on…
