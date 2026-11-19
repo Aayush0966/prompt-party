@@ -482,7 +482,7 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
     const sabRevealHtml = render('Sabotage', api(f));
     assert.ok(sabRevealHtml.includes('The AI sabotaged'), 'reveal names the sabotaged player');
     assert.ok(sabRevealHtml.includes('The AI secretly used its own prompt'), 'reveal shows the AI prompt');
-    assert.ok(sabRevealHtml.includes('Voted by'), 'reveal shows the Among Us voter board');
+    assert.ok(sabRevealHtml.includes('votes'), 'reveal shows the compact Among Us voter board');
   } finally { f.restore(); }
   const d = fixture('draw');
   try {
@@ -636,7 +636,7 @@ test('Sabotage reveal board shows voter icons under the player they voted for', 
     f.engine.vote('p0', 'p1'); f.engine.vote('p1', 'p1'); f.engine.vote('p2', 'p0');
     assert.equal(f.engine.snapshot().phase, 'reveal');
     const html = render('Sabotage', api(f));
-    assert.ok(html.includes('Voted by'), 'voter icons are shown per player');
+    assert.ok(html.includes('title="'), 'voter icons are shown per player, names on the avatar stack');
     assert.ok(html.includes('2 votes'), 'the player with two votes shows the count');
     assert.ok(html.includes('1 vote'), 'the player with one vote shows the count');
     assert.ok(html.includes('sabotaged'), 'the sabotaged player is marked on the board');

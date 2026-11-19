@@ -82,7 +82,7 @@ export default function Final({ g }: { g: GameApi }) {
                   8-player board cannot fit beside the winner block —
                   the page itself never grows a scrollbar here. */}
               <div className="flex min-h-0 w-full flex-1 justify-center overflow-y-auto">
-                <Leaderboard players={s.players} animate={false} meId={g.meId} />
+                <Leaderboard players={s.players} animate={false} meId={g.meId} columns={s.players.length >= 5 ? 2 : 1} />
               </div>
             </>
           )}

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import type { GameApi } from '@/lib/useGame';
 import { cx } from '@/lib/util';
 import ClassicReveal from './ClassicReveal';
-import { Avatar, Button, MiniBoard, TimerRing } from './ui';
+import { Avatar, Button, MiniBoard } from './ui';
 
 export default function Reveal({ g }: { g: GameApi }) {
   if (g.view!.state.mode === 'classic') return <ClassicReveal g={g} />;
@@ -38,7 +38,6 @@ function RoundReveal({ g }: { g: GameApi }) {
         <p className="font-display text-2xl leading-none">
           Picture {s.current + 1} of {s.gallery.length}
         </p>
-        <TimerRing deadline={deadline} duration={s.duration} size={64} />
       </header>
 
       <MiniBoard players={s.players} meId={g.meId} />

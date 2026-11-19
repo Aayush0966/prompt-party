@@ -60,7 +60,7 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
     const sabRevealHtml = render('Sabotage', api(f));
     assert.ok(sabRevealHtml.includes('The AI sabotaged'), 'reveal names the sabotaged player');
     assert.ok(sabRevealHtml.includes('The AI secretly used its own prompt'), 'reveal shows the AI prompt');
-    assert.ok(sabRevealHtml.includes('Voted by'), 'reveal shows the Among Us voter board');
+    assert.ok(sabRevealHtml.includes('votes'), 'reveal shows the compact Among Us voter board');
   } finally { f.restore(); }
   const d = fixture('draw');
   try {
@@ -127,7 +127,7 @@ test('Scores and winner screens offer the host a mode change; text boxes hint th
   const sab = fs.readFileSync(path.join(__dirname, '..', '..', 'components', 'Sabotage.tsx'), 'utf8');
   assert.ok(sab.includes('Party chat') && sab.includes('onSubmit'), 'sabotage chat form submits on Enter');
   const lb = fs.readFileSync(path.join(__dirname, '..', '..', 'components', 'ui.tsx'), 'utf8');
-  assert.ok(lb.includes('shrink-0') && lb.includes('sorted.length * ROW'), 'leaderboard board cannot be flex-shrunk into the next block');
+  assert.ok(lb.includes('shrink-0') && lb.includes('perCol * ROW'), 'leaderboard board cannot be flex-shrunk into the next block');
 });
 
 test('App shell fits the viewport height and the page never scrolls', () => {
@@ -143,6 +143,13 @@ test('App shell fits the viewport height and the page never scrolls', () => {
   assert.ok(reveal.includes('scrollRef'), 'classic reveal scrolls its own bounded area');
   const modes = require('../../lib/modes.ts');
   assert.ok(Object.values(modes.MIN_PLAYERS_BY_MODE).every((n) => n === 2), 'every mode starts with 2 players');
+  const sabTimer = fs.readFileSync(path.join(root, 'components', 'Sabotage.tsx'), 'utf8');
+  assert.ok(sabTimer.includes('voting && <TimerRing'), 'sabotage shows its timer ring only while voting');
+  assert.ok(!sabTimer.includes('chunk overflow-hidden p-2'), 'gallery cards never clip their own captions');
+  const scoresSrc = fs.readFileSync(path.join(root, 'components', 'Scores.tsx'), 'utf8');
+  assert.ok(!scoresSrc.includes('TimerRing'), 'scores is a waiting screen: no timer ring');
+  const drawRevealSrc = fs.readFileSync(path.join(root, 'components', 'Reveal.tsx'), 'utf8');
+  assert.ok(!drawRevealSrc.includes('TimerRing'), 'picture reveal is a waiting screen: no timer ring');
   const uiSrc = fs.readFileSync(path.join(root, 'components', 'ui.tsx'), 'utf8');
   assert.ok(uiSrc.includes('galleryColsClass'), 'galleries size their columns by picture count');
   const sabSrc = fs.readFileSync(path.join(root, 'components', 'Sabotage.tsx'), 'utf8');
@@ -302,7 +309,7 @@ test('Sabotage reveal board shows voter icons under the player they voted for', 
     f.engine.vote('p0', 'p1'); f.engine.vote('p1', 'p1'); f.engine.vote('p2', 'p0');
     assert.equal(f.engine.snapshot().phase, 'reveal');
     const html = render('Sabotage', api(f));
-    assert.ok(html.includes('Voted by'), 'voter icons are shown per player');
+    assert.ok(html.includes('title="'), 'voter icons are shown per player, names on the avatar stack');
     assert.ok(html.includes('2 votes'), 'the player with two votes shows the count');
     assert.ok(html.includes('1 vote'), 'the player with one vote shows the count');
     assert.ok(html.includes('sabotaged'), 'the sabotaged player is marked on the board');
