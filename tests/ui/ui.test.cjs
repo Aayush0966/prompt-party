@@ -108,6 +108,14 @@ test('Scores and winner screens offer the host a mode change; text boxes hint th
     const finalHtml = render('Final', api(d));
     assert.ok(finalHtml.includes('Pick your party'), 'host gets the mode picker on the winner screen');
     assert.ok(finalHtml.includes('Play again'), 'winner screen still offers Play again');
+    assert.ok(finalHtml.includes('points'), 'scored winner screen shows the winners');
+    // Regression: picking Classic for the next game must not flip the
+    // winner screen into the Classic layout and hide the winners.
+    d.engine.setMode('classic');
+    const classicPickHtml = render('Final', api(d));
+    assert.ok(classicPickHtml.includes('points'), 'picking Classic keeps the winners on screen');
+    assert.ok(!classicPickHtml.includes('What a chain!'), 'picking Classic does not swap in the Classic end screen');
+    assert.ok(classicPickHtml.includes('Play again'), 'Play again survives the Classic pick');
   } finally { d.restore(); }
   const c = fixture('classic');
   try {

@@ -566,10 +566,18 @@ test('Host can change mode after a round finishes (scores) and after the winner 
     await g.advance(1000000);
     assert.equal(g.engine.snapshot().phase, 'final');
     g.engine.setMode('impostor');
-    assert.equal(g.engine.snapshot().mode, 'impostor', 'host can change mode after the winner is declared');
+    assert.equal(g.engine.snapshot().mode, 'draw', 'the finished game mode stays put on the winner screen');
+    assert.equal(g.engine.snapshot().nextMode, 'impostor', 'the pick is recorded as the next game mode');
     assert.equal(g.engine.snapshot().phase, 'final', 'changing mode in final stays on the winner screen');
+    // Picking Classic must behave identically: winners stay on screen
+    // (regression: it used to flip the screen into the Classic layout).
+    g.engine.setMode('classic');
+    assert.equal(g.engine.snapshot().mode, 'draw', 'picking Classic does not change the finished game mode');
+    assert.equal(g.engine.snapshot().nextMode, 'classic');
+    g.engine.setMode('impostor');
     g.engine.reset();
     assert.equal(g.engine.snapshot().mode, 'impostor', 'Play Again keeps the mode picked on the winner screen');
+    assert.equal(g.engine.snapshot().nextMode, null, 'the pick is consumed by Play Again');
     assert.equal(g.engine.snapshot().phase, 'lobby');
   } finally { g.restore(); }
 });

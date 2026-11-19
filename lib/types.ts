@@ -61,6 +61,8 @@ export interface SabotageResult {
 export interface GameState {
   discussion: { id: string; player: string; text: string }[];
   mode: GameMode;
+  /** Host's next-game mode pick made on the winner screen; null = same as mode. */
+  nextMode: GameMode | null;
   gameId: string;
   sabotageResult: SabotageResult | null;
   choices: string[];

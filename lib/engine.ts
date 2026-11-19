@@ -22,7 +22,7 @@ export const SABOTAGE_REVEAL_MS = 12000;
 
 const SAVED_FIELDS = [
   'players', 'phase', 'mode', 'gameId', 'discussion', 'lastChat', 'secrets',
-  'sketches', 'sabotagedOwner', 'sabotageTwist', 'sabotagePrompt', 'sabotageAiPrompt', 'sabotageResult', 'impostor', 'words', 'wordPairs', 'choices',
+  'sketches', 'sabotagedOwner', 'sabotageTwist', 'sabotagePrompt', 'sabotageAiPrompt', 'sabotageResult', 'impostor', 'words', 'wordPairs', 'choices', 'nextMode',
   'impostorResult', 'albums', 'heldAlbums', 'drafts', 'round', 'challenges',
   'endsAt', 'duration', 'rev', 'participants', 'prompts', 'submitted',
   'gallery', 'images', 'creators', 'current', 'guesses', 'guessStart',
@@ -71,6 +71,11 @@ export class HostEngine {
   private players: Player[] = [];
   private phase: Phase = 'lobby';
   private mode: GameMode = 'classic';
+  // The host's next-game pick made on the winner screen. Kept separate
+  // from `mode` (the mode of the game that just finished) so picking
+  // Classic there cannot flip the winner screen into the Classic
+  // layout and hide the winners; reset() applies it for the new game.
+  private nextMode: GameMode | null = null;
   private gameId = uid();
   private wordPairs: string[][] = [];
   private discussion: GameState['discussion'] = [];
@@ -215,6 +220,7 @@ export class HostEngine {
     return {
       discussion: this.discussion.map((m) => ({ ...m })),
       mode: this.mode,
+      nextMode: this.nextMode,
       gameId: this.gameId,
       sabotageResult: this.sabotageResult ? { ...this.sabotageResult, votes: { ...this.sabotageResult.votes } } : null,
       choices: [...this.choices],
@@ -392,11 +398,12 @@ export class HostEngine {
       return;
     }
     if (this.phase === 'final') {
-      // Winner already declared: just record the pick. Play Again / start
-      // keeps the mode chosen here, so the host can line up a different
-      // mode on the winner screen itself instead of only in the lobby.
-      if (mode !== this.mode) {
-        this.mode = mode;
+      // Winner already declared: record the pick as nextMode only. The
+      // finished game's mode stays put so the winner screen keeps
+      // showing the winners/leaderboard for every pick (including
+      // Classic); reset() applies nextMode when the next game starts.
+      if (mode !== (this.nextMode ?? this.mode)) {
+        this.nextMode = mode;
         this.emit();
       }
       return;
@@ -473,6 +480,8 @@ export class HostEngine {
     this.genResults.clear();
     this.players.forEach((p) => (p.score = 0));
     this.phase = 'lobby';
+    if (this.nextMode) this.mode = this.nextMode;
+    this.nextMode = null;
     this.gameId = uid();
     this.round = 0;
     this.endsAt = 0;
