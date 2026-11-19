@@ -33,7 +33,7 @@ function RoundReveal({ g }: { g: GameApi }) {
   const byId = (id: string) => s.players.find((p) => p.id === id);
 
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-3 overflow-hidden py-3">
+    <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-3 overflow-hidden py-3 lg:max-w-4xl">
       <header className="flex items-center justify-between gap-3 px-4">
         <p className="font-display text-2xl leading-none">
           Picture {s.current + 1} of {s.gallery.length}

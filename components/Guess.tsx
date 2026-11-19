@@ -45,7 +45,7 @@ export default function Guess({ g }: { g: GameApi }) {
   };
 
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-3 overflow-hidden py-3">
+    <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-3 overflow-hidden py-3 lg:max-w-5xl">
       <header className="flex items-center justify-between gap-3 px-4">
         <div className="min-w-0">
           <p className="font-display text-2xl leading-none">
@@ -58,8 +58,9 @@ export default function Guess({ g }: { g: GameApi }) {
 
       <MiniBoard players={s.players} meId={g.meId} />
 
-      <div className="px-4">
-        <div className="chunk relative mx-auto w-[min(100%,44dvh)] rotate-1 p-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:items-start">
+      <div className="px-4 lg:flex-1">
+        <div className="chunk relative mx-auto w-[min(100%,44dvh)] rotate-1 p-2 lg:w-[min(100%,56dvh)]">
           {img && !imgError ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -81,11 +82,11 @@ export default function Guess({ g }: { g: GameApi }) {
         </div>
       </div>
 
-      <section className="flex flex-col gap-3 px-4 pb-4">
+      <section className="flex flex-col gap-3 px-4 pb-4 lg:flex-1">
         {s.mode === 'draw' ? (
           <>
             <h2 className="text-center font-display text-3xl">What were they trying to draw?</h2>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-2">
               {s.choices.map((subject) => (
                 <Button
                   key={subject}
@@ -113,7 +114,7 @@ export default function Guess({ g }: { g: GameApi }) {
         ) : (
           <>
             <h2 className="text-center font-display text-3xl">Who wrote this prompt?</h2>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-2">
               {options.map((p: any) => (
                 <button
                   key={p.id}
@@ -148,6 +149,7 @@ export default function Guess({ g }: { g: GameApi }) {
           </ul>
         )}
       </section>
+      </div>
     </div>
   );
 }

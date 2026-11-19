@@ -15,14 +15,15 @@ export default function Impostor({ g }: { g: GameApi }) {
     const el = chatRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [s.discussion.length]);
-  return <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3">
+  return <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3">
     <header className="flex items-center justify-between gap-3"><h1 className="font-display text-4xl">{r ? r.caught ? 'Impostor caught!' : 'Impostor escaped!' : s.phase === 'discuss' ? 'Spot the odd word' : 'Vote out the impostor'}</h1><TimerRing deadline={g.view!.deadline} duration={s.duration} /></header>
     <MiniBoard players={s.players} meId={g.meId} />
     {r ? <section className="chunk bg-sun p-4 text-center"><p className="text-xl font-extrabold">{player(r.impostor)?.name} was the impostor: “{r.otherWord}”</p><p className="font-bold">Everyone else had “{r.word}”. {r.eliminated ? `${player(r.eliminated)?.name} received the most votes.` : 'The vote was tied or nobody voted.'}</p><p className="font-bold">{r.caught ? 'Team wins! +200 each.' : 'Impostor wins! +300.'}</p></section> : <p className="chunk p-4 font-bold">Your word: {g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving…'}. Discuss the images with your friends. One player has a different word. {s.phase === 'discuss' ? 'Voting opens when the timer ends.' : 'Tap the suspicious picture — or a name below. Ties let the impostor survive.'}</p>}
     {/* Each picture is labelled with its maker from discussion onward: the
         discussion is about the odd picture AND who made it, and tapping a
         picture during voting votes for its maker. The secret words stay hidden. */}
-    <div className="grid min-h-0 grid-cols-2 gap-3 overflow-y-auto sm:grid-cols-4">{s.gallery.map((id, i) => {
+    <div className="flex min-h-0 flex-1 flex-col gap-3 xl:flex-row">
+    <div className="grid min-h-0 flex-1 grid-cols-2 content-start gap-3 overflow-y-auto sm:grid-cols-4">{s.gallery.map((id, i) => {
       const ownerId = s.imageOwners[id];
       const owner = ownerId ? player(ownerId) : undefined;
       const isMine = ownerId === g.meId;
@@ -31,12 +32,13 @@ export default function Impostor({ g }: { g: GameApi }) {
       const cast = () => { if (canVote) { setPick(ownerId); g.submitVote(ownerId); } };
       return <figure key={id} className={`chunk overflow-hidden p-2 ${voted ? 'bg-sun' : ''} ${canVote ? 'cursor-pointer' : ''}`} role={canVote ? 'button' : undefined} tabIndex={canVote ? 0 : undefined} aria-label={owner ? `Picture ${i + 1} by ${owner.name}${voted ? ', your vote' : ''}` : `Picture ${i + 1}`} onClick={cast} onKeyDown={e => { if (canVote && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); cast(); } }}>{g.images[id] ? <img src={g.images[id]} alt={`AI image, picture ${i + 1} of ${s.gallery.length}${owner ? ` by ${owner.name}` : ''}`} className="aspect-square w-full rounded-xl object-cover" /> : <div className="skeleton aspect-square animate-shimmer" />}<figcaption className="pt-2 text-center font-extrabold">Picture {i + 1}{owner ? ` · ${owner.name}` : ''}{isMine ? ' (you)' : ''}{voted ? ' · your vote' : ''}</figcaption></figure>;
     })}</div>
-    {!r && <section className="chunk flex flex-col gap-3 p-3" aria-label="Round discussion">
+    {!r && <section className="chunk flex flex-col gap-3 p-3 xl:w-[340px] xl:shrink-0" aria-label="Round discussion">
       <h2 className="font-display text-2xl">Party chat</h2>
-      <ol ref={chatRef} className="flex max-h-32 flex-col gap-2 overflow-y-auto break-words" aria-live="polite">{s.discussion.map(m => <li key={m.id}><strong>{player(m.player)?.name}: </strong>{m.text}</li>)}</ol>
+      <ol ref={chatRef} className="flex max-h-32 flex-col gap-2 overflow-y-auto break-words xl:max-h-none xl:min-h-0 xl:flex-1" aria-live="polite">{s.discussion.map(m => <li key={m.id}><strong>{player(m.player)?.name}: </strong>{m.text}</li>)}</ol>
       <form className="flex gap-2" onSubmit={e => { e.preventDefault(); if (voting || !message.trim()) return; g.sendChat(message); setMessage(''); }}><input aria-label="Discussion message" className="field min-w-0" maxLength={200} value={message} disabled={voting} onChange={e => setMessage(e.target.value)} placeholder={voting ? 'Voting is open — chat is paused.' : 'Which image seems suspicious?'} /><Button small type="submit" disabled={voting || !message.trim()}>Send</Button></form>
       {voting && <p className="text-sm font-bold text-ink/70">Voting is open — chat is paused until the reveal.</p>}
     </section>}
+    </div>
     {s.phase === 'vote' && <div className="grid grid-cols-2 gap-3">{s.creators.filter(id => id !== g.meId).map(id => <Button key={id} tone={pick === id ? 'sun' : 'white'} disabled={!!pick || s.guessed.includes(g.meId)} onClick={() => { setPick(id); g.submitVote(id); }}>{player(id)?.name}</Button>)}</div>}
     {s.phase === 'vote' && <p className="text-center font-bold">{s.guessed.length} votes locked in. {pick ? 'Your vote is secret until the reveal.' : 'Tap a picture or a name to vote.'}</p>}
     {r && <ul className="grid gap-2 sm:grid-cols-2">{s.creators.map(id => <li key={id} className="chunk p-3 font-bold">{player(id)?.name} → {r.votes[id] ? player(r.votes[id])?.name : 'did not vote'}</li>)}</ul>}
