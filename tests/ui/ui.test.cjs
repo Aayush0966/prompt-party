@@ -143,6 +143,8 @@ test('App shell fits the viewport height and the page never scrolls', () => {
   assert.ok(reveal.includes('scrollRef'), 'classic reveal scrolls its own bounded area');
   const modes = require('../../lib/modes.ts');
   assert.ok(Object.values(modes.MIN_PLAYERS_BY_MODE).every((n) => n === 2), 'every mode starts with 2 players');
+  const homeSrc = fs.readFileSync(path.join(root, 'components', 'Home.tsx'), 'utf8');
+  assert.ok(homeSrc.includes('m-auto') && homeSrc.includes('shrink-0') && homeSrc.includes('hideRules'), 'home centres safely: content can never shrink-wrap and paint over the caption');
   const lobby = fs.readFileSync(path.join(root, 'components', 'Lobby.tsx'), 'utf8');
   assert.ok(lobby.includes('max-w-6xl') && lobby.includes('lg:flex-row'), 'lobby uses the wide screen: code/mode beside the seats');
   const sabUi = fs.readFileSync(path.join(root, 'components', 'Sabotage.tsx'), 'utf8');
