@@ -63,7 +63,7 @@ export default function Sabotage({ g }: { g: GameApi }) {
   ) : null;
 
   return <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3">
-    <header className="flex items-center justify-between gap-3"><h1 className="font-display text-4xl">{r ? r.caught ? 'Sabotage caught!' : 'Sabotage slipped through!' : s.phase === 'discuss' ? 'Spot the sabotaged image' : 'Vote out the sabotage'}</h1>{voting && <TimerRing deadline={g.view!.deadline} duration={s.duration} />}</header>
+    <header className="flex items-center justify-between gap-3"><h1 className="font-display text-4xl">{r ? r.caught ? 'Sabotage caught!' : 'Sabotage slipped through!' : s.phase === 'discuss' ? 'Spot the sabotaged image' : 'Vote out the sabotage'}</h1>{!r && <TimerRing deadline={g.view!.deadline} duration={s.duration} />}</header>
     <p className="chunk inline-flex items-center gap-2 self-start bg-sun px-4 py-2 font-display text-xl">🎨 Theme: {s.challenge}</p>
     <MiniBoard players={s.players} meId={g.meId} />
     {r ? (

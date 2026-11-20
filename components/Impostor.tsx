@@ -16,7 +16,7 @@ export default function Impostor({ g }: { g: GameApi }) {
     if (el) el.scrollTop = el.scrollHeight;
   }, [s.discussion.length]);
   return <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3">
-    <header className="flex items-center justify-between gap-3"><h1 className="font-display text-4xl">{r ? r.caught ? 'Impostor caught!' : 'Impostor escaped!' : s.phase === 'discuss' ? 'Spot the odd word' : 'Vote out the impostor'}</h1>{voting && <TimerRing deadline={g.view!.deadline} duration={s.duration} />}</header>
+    <header className="flex items-center justify-between gap-3"><h1 className="font-display text-4xl">{r ? r.caught ? 'Impostor caught!' : 'Impostor escaped!' : s.phase === 'discuss' ? 'Spot the odd word' : 'Vote out the impostor'}</h1>{!r && <TimerRing deadline={g.view!.deadline} duration={s.duration} />}</header>
     <MiniBoard players={s.players} meId={g.meId} />
     {r ? <section className="chunk bg-sun p-4 text-center"><p className="text-xl font-extrabold">{player(r.impostor)?.name} was the impostor: “{r.otherWord}”</p><p className="font-bold">Everyone else had “{r.word}”. {r.eliminated ? `${player(r.eliminated)?.name} received the most votes.` : 'The vote was tied or nobody voted.'}</p><p className="font-bold">{r.caught ? 'Team wins! +200 each.' : 'Impostor wins! +300.'}</p></section> : <p className="chunk inline-flex items-center gap-2 self-start bg-sun px-4 py-2 font-display text-xl">🔤 Your word: {g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving…'}</p>}
     {/* Each picture is labelled with its maker from discussion onward: the

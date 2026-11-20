@@ -33,7 +33,21 @@ export const MODES: Record<GameMode, { name: string; icon: string; description: 
 // The AI's secret alterations for Sabotage Party: one is picked at random
 // and appended to the randomly selected player's prompt, so the AI
 // recreates that one image from its own rewritten prompt.
-export const TWISTS = ['made of cheese', 'on fire', 'with tiny legs', 'underwater', 'haunted', 'wearing a tutu', 'made of spaghetti', 'in space'];
+// Sabotage alterations: detail-level changes to the player's own
+// on-theme prompt, never genre, mood or material changes - the
+// sabotaged image must blend into the set, not scream out of it.
+export const TWISTS = [
+  'but the main subject is a different color than usual',
+  'but the main subject is a cute baby version',
+  'but there are two of the main subject instead of one',
+  'but the main subject is facing away, seen from behind',
+  'but the main subject is fast asleep',
+  'but the main subject is very small in a wide scene',
+  'but the main subject is wearing a cozy scarf',
+  'but the main subject has big round spots',
+  'but the main subject is jumping in mid-air',
+  'but the main subject is wearing a tiny crown',
+];
 
 export const SUBJECT_GROUPS: { category: string; items: string[] }[] = [
   { category: 'animals', items: ['cat', 'dog', 'octopus', 'dinosaur', 'penguin', 'elephant', 'butterfly', 'crab', 'owl', 'frog', 'snail', 'shark', 'giraffe', 'monkey', 'turtle', 'bat', 'hedgehog', 'llama'] },
