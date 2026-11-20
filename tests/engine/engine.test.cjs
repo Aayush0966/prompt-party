@@ -6,156 +6,97 @@ const { SAMPLE_SKETCH: sketch } = require('../support/fakes.cjs');
 const { SUBJECTS } = require('../../lib/modes.ts');
 const { SABOTAGE_THEMES } = require('../../lib/challenges.ts');
 
-test('Classic runs as a Gartic Phone chain: 3 players produce 3 albums with prompt -> image -> description -> image', async () => {
-  const f = fixture('classic', 3);
+test('Copy the Picture: a secret target is dealt, everyone recreates it, the room votes and the best copy is paid', async () => {
+  const f = fixture('copy', 3);
   try {
     f.engine.start();
+    // The round opens by generating the target picture.
     let s = f.engine.snapshot();
+    assert.equal(s.phase, 'generating');
+    assert.equal(s.genTotal, 1);
+    await f.advance(100);
+    s = f.engine.snapshot();
     assert.equal(s.phase, 'write');
     assert.equal(s.round, 1);
     assert.equal(s.totalRounds, 3);
-    assert.equal(s.challenge, '');
-    assert.equal(s.duration, 60000);
-    assert.equal(s.albums.length, 3);
-    f.ids.forEach((id) => {
-      const held = s.albums.find((a) => a.id === s.heldAlbums[id]);
-      assert.equal(held.originId, id, 'Round 1 starts on each player’s own album');
-    });
+    assert.ok(s.targetImage, 'the target picture is on screen while writing');
+    assert.equal(s.copyResult, null);
+    // The prompt behind the target stays secret until the reveal.
+    const { COPY_TARGETS } = require('../../lib/challenges.ts');
+    assert.ok(!COPY_TARGETS.some((tp) => JSON.stringify(s).includes(tp)), 'target prompt is not leaked');
+    assert.ok(f.requests.some((r) => COPY_TARGETS.includes(r.prompt)), 'target generated from the bank');
 
-    const seenByPlayer = Object.fromEntries(f.ids.map((id) => [id, new Set([s.heldAlbums[id]])]));
-    const phasesSeen = new Set([s.phase]);
-
-    // Round 1: prompts
-    f.ids.forEach((id) => f.engine.prompt(id, `origin prompt by ${id}`));
+    f.ids.forEach((id) => f.engine.prompt(id, `copy by ${id}`));
     await f.advance(900);
     s = f.engine.snapshot();
-    phasesSeen.add(s.phase);
-    assert.equal(s.phase, 'write');
-    assert.equal(s.round, 2);
+    assert.equal(s.phase, 'vote');
+    assert.equal(s.gallery.length, 3);
+    assert.equal(s.copyResult, null, 'nothing is revealed before the vote resolves');
+    // Every copy was generated from its maker's exact words.
+    f.ids.forEach((id) => assert.ok(f.requests.some((r) => r.prompt === `copy by ${id}`)));
 
-    // Nobody receives their own album first, and everyone holds a distinct album
-    assert.equal(new Set(Object.values(s.heldAlbums)).size, 3);
-    f.ids.forEach((id) => {
-      const albumId = s.heldAlbums[id];
-      const album = s.albums.find((a) => a.id === albumId);
-      assert.notEqual(album.originId, id, 'nobody receives their own album first');
-      assert.ok(!seenByPlayer[id].has(albumId), 'nobody touches the same album twice');
-      seenByPlayer[id].add(albumId);
-    });
-
-    // Round 2: descriptions
-    f.ids.forEach((id) => f.engine.prompt(id, `desc r2 by ${id}`));
-    await f.advance(900);
+    // p1's copy collects all three votes (self-vote included).
+    f.engine.vote('p0', 'p1');
+    f.engine.vote('p1', 'p1');
+    f.engine.vote('p2', 'p1');
     s = f.engine.snapshot();
-    phasesSeen.add(s.phase);
-    assert.equal(s.phase, 'write');
-    assert.equal(s.round, 3);
-    f.ids.forEach((id) => {
-      const albumId = s.heldAlbums[id];
-      assert.ok(!seenByPlayer[id].has(albumId), 'nobody touches the same album twice in round 3');
-      seenByPlayer[id].add(albumId);
-    });
-
-    // Round 3: descriptions -> reveal (no guess, no scores)
-    f.ids.forEach((id) => f.engine.prompt(id, `desc r3 by ${id}`));
-    await f.advance(900);
-    s = f.engine.snapshot();
-    phasesSeen.add(s.phase);
     assert.equal(s.phase, 'reveal');
-    assert.ok(!phasesSeen.has('guess'));
-    assert.ok(!phasesSeen.has('scores'));
-    assert.ok(s.players.every((p) => p.score === 0), 'no points in classic');
+    assert.equal(s.copyResult.winner, 'p1');
+    assert.equal(s.copyResult.entries.length, 3);
+    const win = s.copyResult.entries.find((e) => e.owner === 'p1');
+    assert.equal(win.prompt, 'copy by p1');
+    assert.equal(win.votes, 3);
+    assert.ok(COPY_TARGETS.includes(s.copyResult.targetPrompt), 'the reveal publishes the target prompt');
+    // 3 votes x 50 + the 100 best-copy bonus.
+    assert.equal(s.players.find((p) => p.id === 'p1').score, 250);
+    f.engine.skip();
+    s = f.engine.snapshot();
+    assert.equal(s.phase, 'scores');
+    assert.equal(s.roundDelta['p1'], 250);
 
-    assert.equal(s.albums.length, 3);
-    for (const album of s.albums) {
-      assert.equal(album.done, true);
-      assert.equal(new Set(album.touchedBy).size, 3);
-      assert.deepEqual(
-        album.steps.map((st) => st.kind),
-        ['prompt', 'image', 'description', 'image', 'description', 'image'],
-      );
-      assert.equal(album.steps[0].playerId, album.originId);
-      assert.equal(album.steps[0].text, `origin prompt by ${album.originId}`);
-      assert.ok(album.steps[1].image);
-      assert.equal(album.steps[2].playerId, album.steps[3].playerId);
-      assert.equal(album.steps[4].playerId, album.steps[5].playerId);
-      assert.equal(new Set([album.steps[0].playerId, album.steps[2].playerId, album.steps[4].playerId]).size, 3);
+    // Rounds 2 and 3 play the same way and the game ends on points.
+    for (let round = 2; round <= 3; round++) {
+      await f.advance(9000 + 100);
+      s = f.engine.snapshot();
+      assert.equal(s.phase, 'write');
+      assert.equal(s.round, round);
+      f.ids.forEach((id) => f.engine.prompt(id, `round ${round} copy by ${id}`));
+      await f.advance(900);
+      f.engine.vote('p0', 'p0'); f.engine.vote('p1', 'p0'); f.engine.vote('p2', 'p0');
+      assert.equal(f.engine.snapshot().copyResult.winner, 'p0');
+      f.engine.skip();
+      assert.equal(f.engine.snapshot().phase, 'scores');
     }
-
-    // Reveal has no timer and steps through albums one by one before Final
-    assert.equal(f.engine.snapshot().duration, 0);
-    assert.equal(f.engine.snapshot().current, 0);
-    await f.advance(500000);
-    assert.equal(f.engine.snapshot().phase, 'reveal', 'reveal does not auto-redirect on a timer');
-    f.engine.skip();
-    assert.equal(f.engine.snapshot().phase, 'reveal');
-    assert.equal(f.engine.snapshot().current, 1);
-    f.engine.skip();
-    assert.equal(f.engine.snapshot().phase, 'reveal');
-    assert.equal(f.engine.snapshot().current, 2);
-    f.engine.skip();
+    await f.advance(9000 + 100);
     assert.equal(f.engine.snapshot().phase, 'final');
-    f.engine.reset();
-    f.engine.setMode('sabotage');
-    assert.equal(f.engine.snapshot().mode, 'sabotage');
-    assert.equal(f.engine.snapshot().albums.length, 0);
+    assert.ok(f.engine.snapshot().players.find((p) => p.id === 'p0').score > 0);
   } finally {
     f.restore();
   }
 });
 
-test('Classic timeout submits draft if present, re-deals if empty, and re-deals offline player’s album', async () => {
-  const f = fixture('classic', 3);
+test('Copy the Picture: a timed-out round fills in fallbacks, and a tied vote pays votes only with no bonus', async () => {
+  const f = fixture('copy', 2);
   try {
     f.engine.start();
-    // Round 1: p0 locks in, p1 leaves a draft, p2 leaves nothing.
-    f.engine.prompt('p0', 'p0 rocket');
-    f.engine.draft('p1', 'p1 draft castle');
+    await f.advance(100);
+    assert.equal(f.engine.snapshot().phase, 'write');
+    // Nobody writes a word: the write deadline fills both copies with
+    // fallback prompts and the round still reaches the vote.
     await f.advance(62500 + 900);
-
     let s = f.engine.snapshot();
-    assert.equal(s.phase, 'write');
-    assert.equal(s.round, 2);
-    // Round 1 generated 2 images (p0 submitted + p1 draft); p2's album has no steps yet.
-    assert.equal(f.requests.length, 2);
-    const { enhanceClassicPrompt } = require('../../lib/modes.ts');
-    assert.ok(f.requests.some((r) => r.prompt === enhanceClassicPrompt('p1 draft castle')));
-    assert.ok(f.requests.every((r) => r.prompt !== 'p1 draft castle' && r.prompt !== 'p0 rocket'));
-
-    // Find who holds p0's album in Round 2 (say holderA) and simulate no draft timeout for them.
-    const p0AlbumId = s.albums.find((a) => a.originId === 'p0').id;
-    const holderA = f.ids.find((id) => s.heldAlbums[id] === p0AlbumId);
-    assert.ok(holderA && holderA !== 'p0');
-    for (const id of f.ids) {
-      if (id !== holderA) f.engine.prompt(id, `r2 text by ${id}`);
-    }
-    await f.advance(62500 + 900);
-
+    assert.equal(s.phase, 'vote');
+    assert.equal(s.gallery.length, 2);
+    // A 1-1 split is a tie: each copy earns its vote, nobody takes the bonus.
+    f.engine.vote('p0', 'p1');
+    f.engine.vote('p1', 'p0');
     s = f.engine.snapshot();
-    assert.equal(s.phase, 'write');
-    assert.equal(s.round, 3);
-    const p0Album = s.albums.find((a) => a.id === p0AlbumId);
-    assert.ok(p0Album.touchedBy.includes(holderA), 'timed-out player is marked as having touched the album');
-    const holderB = f.ids.find((id) => s.heldAlbums[id] === p0AlbumId);
-    assert.ok(holderB && holderB !== 'p0' && holderB !== holderA, 'album is dealt to a different eligible player');
-
-    // Offline player in a 4-player game has their pending album dealt cleanly without stalling.
-    f.restore();
-    const f4 = fixture('classic', 4);
-    try {
-      f4.engine.start();
-      f4.ids.forEach((id) => f4.engine.prompt(id, `start ${id}`));
-      await f4.advance(900);
-      f4.engine.leave('p3');
-      f4.ids.slice(0, 3).forEach((id) => f4.engine.prompt(id, `desc ${id}`));
-      await f4.advance(900);
-      const s4 = f4.engine.snapshot();
-      assert.equal(s4.phase, 'write');
-      assert.ok(!('p3' in s4.heldAlbums));
-      assert.equal(Object.keys(s4.heldAlbums).length, 3);
-    } finally {
-      f4.restore();
-    }
+    assert.equal(s.phase, 'reveal');
+    assert.equal(s.copyResult.winner, null);
+    assert.equal(s.players.find((p) => p.id === 'p0').score, 50);
+    assert.equal(s.players.find((p) => p.id === 'p1').score, 50);
+    f.engine.skip();
+    assert.equal(f.engine.snapshot().phase, 'scores');
   } finally {
     f.restore();
   }
@@ -164,7 +105,7 @@ test('Classic timeout submits draft if present, re-deals if empty, and re-deals 
 test('Sabotage deals a theme, the AI secretly recreates one random image, and the party votes Among Us-style', async () => {
   const f = fixture('sabotage');
   try {
-    f.engine.start(); f.engine.setMode('classic');
+    f.engine.start(); f.engine.setMode('draw');
     assert.equal(f.engine.snapshot().mode, 'sabotage');
     // A broad theme is dealt publicly; players prompt anything on it.
     const theme = f.engine.snapshot().challenge;
@@ -310,7 +251,7 @@ test('Impostor plays with two players, ties mean survival, and the impostor is r
 });
 
 test('Timeouts auto-complete submissions and reconnect replays private state', async () => {
-  for (const mode of ['classic', 'sabotage', 'draw', 'impostor']) {
+  for (const mode of ['copy', 'sabotage', 'draw', 'impostor']) {
     const f = fixture(mode, mode === 'draw' ? 2 : 3);
     try {
       f.engine.start();
@@ -321,9 +262,8 @@ test('Timeouts auto-complete submissions and reconnect replays private state', a
       }
       await f.advance(mode === 'draw' ? 32500 : 62500);
       await f.advance(900);
-      if (mode === 'classic') {
-        assert.equal(f.engine.snapshot().phase, 'write');
-        assert.equal(f.engine.snapshot().round, 2);
+      if (mode === 'copy') {
+        assert.equal(f.engine.snapshot().phase, 'vote');
       } else {
         assert.equal(f.engine.snapshot().phase, mode === 'impostor' || mode === 'sabotage' ? 'discuss' : 'guess');
       }
@@ -332,7 +272,7 @@ test('Timeouts auto-complete submissions and reconnect replays private state', a
 });
 
 test('Room limits reject a ninth player and require two before starting', () => {
-  const f = fixture('classic', 1);
+  const f = fixture('copy', 1);
   try {
     f.engine.start(); assert.equal(f.engine.snapshot().phase, 'lobby');
     for (let i = 1; i <= 8; i++) f.engine.hello(`p${i}`, 'Player');
@@ -343,7 +283,7 @@ test('Room limits reject a ninth player and require two before starting', () => 
 
 test('All new modes finish three rounds at their minimum and 8 players using only deadlines', async () => {
   // Every mode's minimum is now 2 players.
-  for (const mode of ['sabotage', 'draw', 'impostor']) for (const count of [2, 8]) {
+  for (const mode of ['copy', 'sabotage', 'draw', 'impostor']) for (const count of [2, 8]) {
     const f = fixture(mode, count);
     try {
       f.engine.start();
@@ -381,23 +321,21 @@ test('A mode ends cleanly if fewer than its minimum players remain at the next r
 });
 
 test('Every mode starts with two players and none starts with one', async () => {
-  for (const mode of ['classic', 'sabotage', 'draw', 'impostor']) {
+  for (const mode of ['copy', 'sabotage', 'draw', 'impostor']) {
     const two = fixture(mode, 2);
-    try { two.engine.start(); assert.equal(two.engine.snapshot().phase, 'write', `${mode}/2 players must start`); } finally { two.restore(); }
+    try { two.engine.start(); assert.equal(two.engine.snapshot().phase, mode === 'copy' ? 'generating' : 'write', `${mode}/2 players must start`); } finally { two.restore(); }
     const one = fixture(mode, 1);
     try { one.engine.start(); assert.equal(one.engine.snapshot().phase, 'lobby', `${mode}/1 player must not start`); } finally { one.restore(); }
   }
-  // A two-player Classic chain also plays through: deadlines take it to
-  // the reveal, and the host steps through both albums to the final.
-  const classic = fixture('classic', 2);
+  // A two-player Copy game also plays through on deadlines alone:
+  // empty votes still resolve and the game reaches the final.
+  const copy = fixture('copy', 2);
   try {
-    classic.engine.start();
-    await classic.advance(1000000);
-    assert.equal(classic.engine.snapshot().phase, 'reveal', 'classic/2 players reaches the reveal');
-    assert.equal(classic.engine.snapshot().albums.length, 2, 'classic/2 players produces 2 albums');
-    for (let i = 0; i < 10 && classic.engine.snapshot().phase !== 'final'; i++) classic.engine.skip();
-    assert.equal(classic.engine.snapshot().phase, 'final', 'classic/2 players finishes');
-  } finally { classic.restore(); }
+    copy.engine.start();
+    await copy.advance(1000000);
+    assert.equal(copy.engine.snapshot().phase, 'final', 'copy/2 players finishes');
+    assert.equal(copy.engine.snapshot().round, 3);
+  } finally { copy.restore(); }
 });
 
 test('Sabotage selection is mandatory and random: exactly one recreation every round, and the pick varies', async () => {
@@ -453,7 +391,7 @@ test('A missed or tied sabotage vote pays the sabotaged player 300', async () =>
 });
 
 test('Reset during generation does not resurrect the game', async () => {
-  const f = fixture('classic');
+  const f = fixture('copy');
   try {
     f.engine.start(); f.ids.forEach(id => f.engine.prompt(id, `${id} dragon`));
     // Generation is in flight (fetch not yet resolved); reset now.
@@ -465,7 +403,7 @@ test('Reset during generation does not resurrect the game', async () => {
 });
 
 test('Reset starts a new game id so old drafts cannot leak across games', () => {
-  const f = fixture('classic');
+  const f = fixture('copy');
   try {
     const before = f.engine.snapshot().gameId;
     assert.ok(typeof before === 'string' && before.length > 0);
@@ -540,21 +478,21 @@ test('Host can change mode after a round finishes (scores) and after the winner 
   const f = fixture('draw', 2);
   try {
     f.engine.start();
-    f.engine.setMode('classic');
+    f.engine.setMode('copy');
     assert.equal(f.engine.snapshot().mode, 'draw', 'mode is locked mid-round (write)');
     f.ids.forEach((id) => f.engine.sketch(id, sketch));
     await f.advance(900);
     assert.equal(f.engine.snapshot().phase, 'guess');
-    f.engine.setMode('classic');
+    f.engine.setMode('copy');
     assert.equal(f.engine.snapshot().mode, 'draw', 'mode is locked mid-round (guess)');
     for (let i = 0; i < 20 && f.engine.snapshot().phase !== 'scores'; i++) f.engine.skip();
     assert.equal(f.engine.snapshot().phase, 'scores', 'round finished into scores');
     f.engine.setMode('draw');
     assert.equal(f.engine.snapshot().phase, 'scores', 'picking the current mode in scores is a no-op');
-    f.engine.setMode('classic');
+    f.engine.setMode('copy');
     const s = f.engine.snapshot();
     assert.equal(s.phase, 'lobby', 'changing mode in scores returns to the lobby');
-    assert.equal(s.mode, 'classic', 'new mode is selected in the lobby');
+    assert.equal(s.mode, 'copy', 'new mode is selected in the lobby');
     assert.equal(s.round, 0);
     assert.ok(s.players.every((p) => p.score === 0), 'scores are reset when the game ends');
   } finally { f.restore(); }
@@ -569,11 +507,11 @@ test('Host can change mode after a round finishes (scores) and after the winner 
     assert.equal(g.engine.snapshot().mode, 'draw', 'the finished game mode stays put on the winner screen');
     assert.equal(g.engine.snapshot().nextMode, 'impostor', 'the pick is recorded as the next game mode');
     assert.equal(g.engine.snapshot().phase, 'final', 'changing mode in final stays on the winner screen');
-    // Picking Classic must behave identically: winners stay on screen
-    // (regression: it used to flip the screen into the Classic layout).
-    g.engine.setMode('classic');
-    assert.equal(g.engine.snapshot().mode, 'draw', 'picking Classic does not change the finished game mode');
-    assert.equal(g.engine.snapshot().nextMode, 'classic');
+    // Picking any other mode must behave identically: the finished
+    // game's mode stays put and only the next-game pick is recorded.
+    g.engine.setMode('copy');
+    assert.equal(g.engine.snapshot().mode, 'draw', 'picking Copy does not change the finished game mode');
+    assert.equal(g.engine.snapshot().nextMode, 'copy');
     g.engine.setMode('impostor');
     g.engine.reset();
     assert.equal(g.engine.snapshot().mode, 'impostor', 'Play Again keeps the mode picked on the winner screen');
@@ -583,7 +521,7 @@ test('Host can change mode after a round finishes (scores) and after the winner 
 });
 
 test('Locking in starts silent background generation immediately in every mode without duplicating requests', async () => {
-  for (const mode of ['classic', 'draw', 'impostor', 'sabotage']) {
+  for (const mode of ['copy', 'draw', 'impostor', 'sabotage']) {
     const f = fixture(mode);
     try {
       f.engine.start();
@@ -602,8 +540,12 @@ test('Locking in starts silent background generation immediately in every mode w
         assert.equal(f.requests.filter((r) => f.ids.some((id) => r.prompt === `${id} dragon`)).length, 3, 'pre-generation uses exact prompts');
         assert.equal(f.engine.snapshot().phase, 'generating');
       } else {
+        // Copy generates its target picture first: let that finish so
+        // the write phase is open, and count its request in the base.
+        if (mode === 'copy') await f.advance(100);
+        const base = mode === 'copy' ? 1 : 0;
         f.engine.prompt('p0', 'a castle');
-        assert.equal(f.requests.length, 1, `${mode} pre-generates immediately on lock-in`);
+        assert.equal(f.requests.length, 1 + base, `${mode} pre-generates immediately on lock-in`);
         assert.equal(f.engine.snapshot().phase, 'write');
         f.engine.prompt('p1', 'a boat');
         f.engine.prompt('p2', 'a cat');
@@ -615,42 +557,41 @@ test('Locking in starts silent background generation immediately in every mode w
         assert.equal(f.requests.length, 4, 'sabotage reuses clean pre-generation and fetches only the recreated image');
         assert.equal(f.requests.filter((r) => !f.ids.some((id) => r.prompt === `${id} dragon`)).length, 1);
       } else {
-        assert.equal(f.requests.length, 3, `${mode} reuses background jobs without duplicate fetches`);
+        assert.equal(f.requests.length, 3 + (mode === 'copy' ? 1 : 0), `${mode} reuses background jobs without duplicate fetches`);
       }
-      assert.equal(f.engine.snapshot().phase, mode === 'classic' ? 'write' : mode === 'impostor' || mode === 'sabotage' ? 'discuss' : 'guess');
+      assert.equal(f.engine.snapshot().phase, mode === 'copy' ? 'vote' : mode === 'impostor' || mode === 'sabotage' ? 'discuss' : 'guess');
     } finally { f.restore(); }
   }
 });
 
 test('Failed local model shows clear error instead of demo art and supports retryGeneration', async () => {
-  const f = fixture('classic');
-  let failOnce = true;
+  const f = fixture('copy');
+  let fail = true;
   global.fetch = async (_url, init) => {
     f.requests.push(JSON.parse(init.body));
-    if (failOnce) {
+    if (fail) {
       return { ok: false, status: 503, json: async () => ({ error: 'no-worker', message: 'No local GPU worker is connected to the relay.' }) };
     }
     return { ok: true, json: async () => ({ image: 'data:image/svg+xml,real-local' }) };
   };
   try {
     f.engine.start();
-    f.ids.forEach((id) => f.engine.prompt(id, `${id} dragon`));
     await f.advance(50);
     const s = f.engine.snapshot();
     assert.equal(s.phase, 'generating');
     assert.equal(s.demo, false);
     assert.equal(s.genError, 'No local GPU worker is connected to the relay.');
-    assert.equal(s.albums.every((a) => a.steps.length === 0), true);
+    assert.equal(s.targetImage, '', 'no target is shown when its generation failed');
 
-    failOnce = false;
+    fail = false;
     f.engine.retryGeneration();
     await f.advance(900);
     const after = f.engine.snapshot();
     assert.equal(after.phase, 'write');
-    assert.equal(after.round, 2);
+    assert.equal(after.round, 1);
     assert.equal(after.genError, '');
     assert.equal(after.demo, false);
-    assert.equal(after.albums.every((a) => a.steps.length === 2), true);
+    assert.ok(after.targetImage, 'the retry delivers the target and opens the round');
   } finally { f.restore(); }
 });
 
@@ -663,10 +604,9 @@ test('Impostor word pairs are many, unique, and close cousins', () => {
   assert.ok(words.every((w) => typeof w === 'string' && w.length > 0));
 });
 
-test('Classic mode enhances prompts creatively, delivers only held images during write, and streams reveal images on host scroll', async () => {
-  const { enhanceClassicPrompt } = require('../../lib/modes.ts');
+test('Copy the Picture broadcasts the target to everyone and keeps every prompt secret until the reveal', async () => {
   const { HostEngine } = require('../../lib/engine.ts');
-  const f = fixture('classic', 3);
+  const f = fixture('copy', 3);
   const hostImages = [];
   const sentImages = [];
   f.options.onImage = (id) => hostImages.push(id);
@@ -675,61 +615,24 @@ test('Classic mode enhances prompts creatively, delivers only held images during
   f.ids.slice(1).forEach((id) => engine.hello(id, id));
   try {
     engine.start();
-    f.ids.forEach((id) => engine.prompt(id, `tiny ${id} frog`));
-    assert.ok(f.requests.every((r, i) => r.prompt === enhanceClassicPrompt(`tiny p${i} frog`)));
-    await f.advance(900);
-
-    // Round 2 write: host gets only its own dealt image via onImage; each guest gets only its own dealt image via targeted sendImage.
+    await f.advance(100);
     let s = engine.snapshot();
     assert.equal(s.phase, 'write');
-    assert.equal(hostImages.length, 1);
-    assert.equal(sentImages.length, 2);
-    assert.deepEqual(sentImages.map((x) => x.to).sort(), ['p1', 'p2']);
+    assert.ok(s.targetImage);
+    assert.ok(hostImages.includes(s.targetImage), 'the host receives the target');
+    assert.ok(sentImages.some((x) => x.id === s.targetImage && x.to === undefined), 'the target is broadcast to all guests');
 
-    // Guests cannot peek at another player's album image during write.
-    const otherAlbum = s.albums.find((a) => a.id !== s.heldAlbums.p1);
-    const otherImg = otherAlbum.steps.find((st) => st.image).image;
-    const beforePeek = sentImages.length;
-    engine.requestImage('p1', otherImg);
-    assert.equal(sentImages.length, beforePeek, 'unheld album image request rejected during write');
-
-    f.ids.forEach((id) => engine.prompt(id, `r2 ${id}`));
-    await f.advance(900);
-    hostImages.length = 0;
-    sentImages.length = 0;
-
-    // Final round -> reveal: zero images pushed upfront before host scrolls.
-    f.ids.forEach((id) => engine.prompt(id, `r3 ${id}`));
+    f.ids.forEach((id) => engine.prompt(id, `secret copy ${id}`));
     await f.advance(900);
     s = engine.snapshot();
+    assert.equal(s.phase, 'vote');
+    assert.ok(!JSON.stringify(s).includes('secret copy'), 'prompts stay secret while voting');
+
+    engine.vote('p0', 'p2'); engine.vote('p1', 'p2'); engine.vote('p2', 'p2');
+    s = engine.snapshot();
     assert.equal(s.phase, 'reveal');
-    assert.equal(hostImages.length, 0, 'reveal does not preload all host images upfront');
-    assert.equal(sentImages.length, 0, 'reveal does not broadcast all images upfront');
-
-    // Album steps preserve exact player text without leaking AI enhancement text.
-    for (const album of s.albums) {
-      for (const st of album.steps) {
-        if (st.text) assert.ok(!st.text.includes('imaginative') && !st.text.includes('cinematic'));
-      }
-    }
-
-    const firstImg = s.albums[0].steps.find((st) => st.image).image;
-    const secondImg = s.albums[0].steps.filter((st) => st.image)[1].image;
-
-    // Guest cannot force-load an image the host has not scrolled to yet.
-    engine.requestImage('p1', secondImg);
-    assert.equal(sentImages.length, 0);
-
-    // Host scrolls to firstImg: host receives it immediately and broadcasts it once to guests.
-    engine.requestImage('p0', firstImg);
-    assert.deepEqual(hostImages, [firstImg]);
-    assert.deepEqual(sentImages, [{ id: firstImg, to: undefined }]);
-
-    // Host selects albums directly via selectAlbum.
-    engine.selectAlbum(2);
-    assert.equal(engine.snapshot().current, 2);
-    engine.selectAlbum(0);
-    assert.equal(engine.snapshot().current, 0);
+    assert.ok(JSON.stringify(s.copyResult).includes('secret copy p2'), 'the reveal publishes the prompts');
+    assert.equal(s.copyResult.winner, 'p2');
   } finally {
     engine.destroy();
     f.restore();

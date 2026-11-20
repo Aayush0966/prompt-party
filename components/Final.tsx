@@ -7,7 +7,6 @@ import { Avatar, Button, Confetti, Leaderboard, Dots } from './ui';
 
 export default function Final({ g }: { g: GameApi }) {
   const s = g.view!.state;
-  const isClassic = s.mode === 'classic';
   const top = Math.max(...s.players.map((p) => p.score));
   const winners = s.players.filter((p) => p.score === top);
   const tie = winners.length > 1;
@@ -28,9 +27,7 @@ export default function Final({ g }: { g: GameApi }) {
       <Confetti />
       {s.round < s.totalRounds && (
         <p className="chunk p-3 font-bold">
-          {isClassic
-            ? 'Party ended early: not enough players stayed connected to finish the chain.'
-            : 'Party ended early: fewer than two players are connected. Invite your friends back for another game.'}
+          {'Party ended early: fewer than two players are connected. Invite your friends back for another game.'}
         </p>
       )}
 
@@ -41,23 +38,7 @@ export default function Final({ g }: { g: GameApi }) {
           viewport is genuinely too short for the content. */}
       <div className="flex w-full min-h-0 flex-1 flex-col items-center gap-4 lg:flex-row lg:items-stretch lg:gap-8">
         <div className="flex w-full min-w-0 flex-col items-center gap-4 lg:min-h-0 lg:flex-1">
-          {isClassic ? (
-            <>
-              <section className="flex shrink-0 flex-col items-center gap-3 pt-6 text-center">
-                <span className="text-6xl" aria-hidden>📞</span>
-                <h1 className="font-display text-[clamp(2.4rem,10vw,4.2rem)] leading-[.95]">What a chain!</h1>
-                <p className="text-lg font-bold">All albums complete. Ready for another round?</p>
-              </section>
-              <ul className="flex flex-wrap justify-center gap-4">
-                {s.players.map((p) => (
-                  <li key={p.id} className="chunk flex flex-col items-center gap-2 px-4 py-3">
-                    <Avatar index={p.avatar} size={64} />
-                    <span className="max-w-[7rem] truncate font-extrabold">{p.name}</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : (
+          {(
             <>
               {/* pt-12 leaves room for the crowns, which sit 40px above the
                   avatars — with less padding they were clipped by the room
