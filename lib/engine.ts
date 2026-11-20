@@ -23,7 +23,7 @@ export const COPY_REVEAL_MS = 15000;
 
 const SAVED_FIELDS = [
   'players', 'phase', 'mode', 'gameId', 'discussion', 'lastChat', 'secrets',
-  'sketches', 'sabotagedOwner', 'sabotageTwist', 'sabotagePrompt', 'sabotageAiPrompt', 'sabotageResult', 'impostor', 'words', 'wordPairs', 'choices', 'nextMode',
+  'sketches', 'sabotagedOwner', 'sabotageTwist', 'sabotagePrompt', 'sabotageAiPrompt', 'sabotageResult', 'impostors', 'words', 'wordPairs', 'choices', 'nextMode',
   'impostorResult', 'copyTargets', 'targetPrompt', 'targetImageId', 'targetPending', 'copyResult', 'drafts', 'round', 'challenges',
   'endsAt', 'duration', 'rev', 'participants', 'prompts', 'submitted',
   'gallery', 'images', 'creators', 'current', 'guesses', 'guessStart',
@@ -104,7 +104,7 @@ export class HostEngine {
   private sabotagePrompt = '';
   private sabotageAiPrompt = '';
   private sabotageResult: GameState['sabotageResult'] = null;
-  private impostor = '';
+  private impostors: string[] = [];
   private words: string[] = [];
   private choices: string[] = [];
   private impostorResult: GameState['impostorResult'] = null;
@@ -235,6 +235,7 @@ export class HostEngine {
       choices: [...this.choices],
       imageOwners: showOwners ? Object.fromEntries(this.gallery.map((g) => [g.id, g.owner])) : {},
       impostorResult: this.impostorResult,
+      impostorCount: this.impostors.length,
       copyResult: this.copyResult ? { ...this.copyResult, entries: this.copyResult.entries.map((e) => ({ ...e })), votes: { ...this.copyResult.votes } } : null,
       copyVotes: this.mode === 'copy' && this.phase === 'vote' ? Object.fromEntries(Object.entries(this.guesses).map(([id, g]) => [id, g.target])) : {},
       targetImage: this.mode === 'copy' && ['write', 'vote', 'reveal'].includes(this.phase) ? this.targetImageId : '',
@@ -248,7 +249,7 @@ export class HostEngine {
         this.mode === 'copy'
           ? ''
           : this.mode === 'impostor'
-            ? 'Find the impostor'
+            ? this.impostors.length > 1 ? 'Find the impostors' : 'Find the impostor'
             : this.mode === 'draw'
               ? 'Guess the secret subject'
               : this.challenges[this.round - 1] ?? '',
@@ -504,7 +505,7 @@ export class HostEngine {
     this.discussion = [];
     this.lastChat = {};
     this.choices = [];
-    this.impostor = '';
+    this.impostors = [];
     this.words = [];
     this.wordPairs = [];
     this.challenges = [];
@@ -627,9 +628,17 @@ export class HostEngine {
       return;
     }
     if (this.mode === 'impostor') {
-      this.impostor = shuffle(this.participants)[0];
+      // Two impostors when the room has 6+ players, one otherwise. Both
+      // impostors share the cousin word, and each is told who the other is
+      // so they can play together instead of voting each other out.
+      const count = this.participants.length >= 6 ? 2 : 1;
+      this.impostors = shuffle(this.participants).slice(0, count);
       this.words = this.wordPairs[this.round - 1] || shuffle(WORD_PAIRS)[0];
-      this.participants.forEach((id) => (this.secrets[id] = { round: this.round, word: this.words[id === this.impostor ? 1 : 0] }));
+      this.participants.forEach((id) => {
+        const isImp = this.impostors.includes(id);
+        const partner = isImp ? this.impostors.find((p) => p !== id) : undefined;
+        this.secrets[id] = { round: this.round, word: this.words[isImp ? 1 : 0], ...(partner ? { partner } : {}) };
+      });
     } else if (this.mode === 'draw') {
       const subjects = shuffle(SUBJECTS);
       this.participants.forEach((id, i) => (this.secrets[id] = { round: this.round, word: subjects[i] }));
@@ -1056,15 +1065,18 @@ export class HostEngine {
     const max = Math.max(0, ...Object.values(counts));
     const top = Object.keys(counts).filter((id) => counts[id] === max);
     const eliminated = top.length === 1 ? top[0] : null;
-    const caught = eliminated === this.impostor;
+    // Caught means the eliminated player is one of the impostors. One catch
+    // pays the whole team; if nobody is caught, every impostor is paid.
+    const caught = eliminated !== null && this.impostors.includes(eliminated);
     const anyVote = Object.keys(this.guesses).length > 0;
     this.players.forEach((p) => {
       if (this.participants.includes(p.id)) {
-        p.score += caught ? (p.id !== this.impostor ? 200 : 0) : p.id === this.impostor && anyVote ? 300 : 0;
+        const isImp = this.impostors.includes(p.id);
+        p.score += caught ? (isImp ? 0 : 200) : isImp && anyVote ? 300 : 0;
       }
     });
     this.impostorResult = {
-      impostor: this.impostor,
+      impostors: [...this.impostors],
       word: this.words[0],
       otherWord: this.words[1],
       caught,
