@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { heldAlbumImage } from '@/lib/albums';
 import { useRoomDraft } from '@/lib/useRoomDraft';
 import type { GameApi } from '@/lib/useGame';
 import { Avatar, Button, RoundPips, TimerRing, useNow } from './ui';
@@ -13,31 +12,15 @@ export default function Write({ g }: { g: GameApi }) {
   const [locked, setLocked] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const [wordMissing, setWordMissing] = useState(false);
-  const [imgError, setImgError] = useState(false);
   const sent = useRef(false);
   const now = useNow();
 
   const done = locked || s.submitted.includes(g.meId);
   const hasWord = s.mode === 'impostor' ? g.privateRound?.round === s.round && !!g.privateRound.word : true;
-  const heldImageId = s.mode === 'classic' ? heldAlbumImage(s.albums, s.heldAlbums, g.meId) : null;
-  const holdingAlbum = s.mode !== 'classic' || !s.heldAlbums || Boolean(s.heldAlbums[g.meId]);
-  const isDescribe = s.mode === 'classic' && Boolean(heldImageId);
-  const heldImage = heldImageId ? g.images[heldImageId] : undefined;
-
-  useEffect(() => {
-    setImgError(false);
-  }, [heldImageId]);
-
-  const requestImage = g.requestImage;
-  useEffect(() => {
-    if (!isDescribe || !heldImageId || heldImage || !requestImage) return;
-    const t = setTimeout(() => requestImage(heldImageId), 2500);
-    return () => clearTimeout(t);
-  }, [isDescribe, heldImageId, heldImage, requestImage]);
 
   const submit = () => {
     const t = text.trim();
-    if (!t || sent.current || !holdingAlbum) return;
+    if (!t || sent.current) return;
     sent.current = true;
     setLocked(true);
     g.submitPrompt(t);
@@ -52,10 +35,10 @@ export default function Write({ g }: { g: GameApi }) {
 
   const sendDraft = g.sendDraft;
   useEffect(() => {
-    if (done || timedOut || !holdingAlbum || !sendDraft) return;
+    if (done || timedOut || !sendDraft) return;
     const t = setTimeout(() => sendDraft(text), 400);
     return () => clearTimeout(t);
-  }, [text, done, timedOut, holdingAlbum, sendDraft]);
+  }, [text, done, timedOut, sendDraft]);
 
   useEffect(() => {
     if (s.mode !== 'impostor' || hasWord) {
@@ -69,13 +52,9 @@ export default function Write({ g }: { g: GameApi }) {
   const cardSubtitle =
     s.mode === 'impostor'
       ? 'Keep your word secret. One player has a different word.'
-      : isDescribe
-        ? `Round ${s.round} · Describe what you see`
-        : s.mode === 'classic'
-          ? 'Round 1 · Start your album'
-          : s.mode === 'sabotage'
-            ? 'This round’s theme — prompt anything related to it'
-            : 'This round’s challenge';
+      : s.mode === 'sabotage'
+        ? 'This round’s theme — prompt anything related to it'
+        : 'This round’s challenge';
 
   const cardTitle =
     s.mode === 'impostor'
@@ -84,16 +63,12 @@ export default function Write({ g }: { g: GameApi }) {
         : wordMissing
           ? 'Your word didn’t arrive — ask the host to restart the round'
           : 'Receiving your word…'
-      : isDescribe
-        ? 'Describe what you see'
-        : s.mode === 'classic'
-          ? 'Write your own starting prompt'
-          : s.challenge;
+      : s.challenge;
 
-  const formSection = holdingAlbum ? (
+  const formSection = (
     <section className="flex flex-col gap-3">
       <label htmlFor="prompt" className="text-lg font-extrabold">
-        {isDescribe ? 'Describe this picture for the next player' : 'Write the prompt the AI will draw'}
+        Write the prompt the AI will draw
       </label>
       <textarea
         id="prompt"
@@ -113,9 +88,7 @@ export default function Write({ g }: { g: GameApi }) {
         placeholder={
           s.mode === 'impostor'
             ? 'Describe your word without naming it…'
-            : isDescribe
-              ? 'Describe everything happening in this image…'
-              : 'A dragon mansion with a lava moat and a tiny mailbox'
+            : 'A dragon mansion with a lava moat and a tiny mailbox'
         }
       />
       <div className="flex items-start justify-between gap-3 text-sm font-bold">
@@ -124,9 +97,7 @@ export default function Write({ g }: { g: GameApi }) {
             ? 'Show your word through the image. Discuss the odd image out afterward.'
             : s.mode === 'sabotage'
               ? 'Prompt anything on the theme. The AI will secretly sabotage one player’s image — it could be yours.'
-              : isDescribe
-                ? 'The AI will generate the next picture from your description.'
-                : 'A friend will see only the picture and try to describe it.'}
+              : 'The AI will draw exactly what you write.'}
         </span>
         <span className="tabular-nums">{text.length}</span>
       </div>
@@ -140,14 +111,10 @@ export default function Write({ g }: { g: GameApi }) {
         </p>
       )}
     </section>
-  ) : (
-    <p className="chunk p-5 text-center font-bold" role="status">
-      Waiting for the next round…
-    </p>
   );
 
   return (
-    <div className={`mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-4 overflow-hidden px-4 py-4 ${isDescribe ? 'lg:max-w-6xl' : ''}`}>
+    <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-4 overflow-hidden px-4 py-4">
       <header className="flex items-center justify-between">
         <RoundPips round={s.round} total={s.totalRounds} />
         <TimerRing deadline={deadline} duration={s.duration} />
@@ -163,30 +130,7 @@ export default function Write({ g }: { g: GameApi }) {
         )}
       </section>
 
-      {isDescribe ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto lg:flex-row lg:items-start lg:gap-6 lg:overflow-visible">
-          <div className="shrink-0 lg:flex-1">
-            <div className="chunk mx-auto w-[min(100%,30dvh)] rotate-1 p-2 lg:w-[min(100%,44dvh)]">
-              {heldImage && !imgError ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={heldImage}
-                  alt="Picture to describe"
-                  onError={() => setImgError(true)}
-                  className="aspect-square w-full rounded-2xl border-[3px] border-ink object-cover"
-                />
-              ) : (
-                <div className="skeleton flex aspect-square w-full animate-shimmer items-center justify-center rounded-2xl border-[3px] border-ink text-center text-base font-bold">
-                  Picture arriving...
-                </div>
-              )}
-            </div>
-          </div>
-          <div className="lg:flex-1">{formSection}</div>
-        </div>
-      ) : (
-        formSection
-      )}
+      {formSection}
 
       <ul className="mt-auto flex flex-wrap justify-center gap-4 pt-2" aria-label="Who has locked in">
         {s.players.map((p) => {

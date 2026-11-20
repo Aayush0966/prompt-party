@@ -1,14 +1,14 @@
 import type { GameMode } from './types';
 import { shuffle } from './util';
 
-export const MIN_PLAYERS_BY_MODE: Record<GameMode, number> = { classic: 2, sabotage: 2, draw: 2, impostor: 2 };
+export const MIN_PLAYERS_BY_MODE: Record<GameMode, number> = { copy: 2, sabotage: 2, draw: 2, impostor: 2 };
 
 export const MODES: Record<GameMode, { name: string; icon: string; description: string; rules: string }> = {
-  classic: {
-    name: 'Classic',
-    icon: '📞',
-    description: 'Start a prompt. Describe what you get. Watch the chain.',
-    rules: 'Needs 2+ players. N rounds for N players, no points. Write your own prompt, then describe the AI image dealt to you each round. At the end, watch every album’s full prompt → image timeline.',
+  copy: {
+    name: 'Copy the Picture',
+    icon: '🖼️',
+    description: 'See the picture. Write it. Match it.',
+    rules: '3 rounds. Needs 2+ players. Everyone studies the same target picture and writes a prompt to recreate it. The AI redraws everyone’s words, then you vote for the copy that matches the target best. Every vote your copy gets earns 50 points; the best copy takes a 100 bonus.',
   },
   sabotage: {
     name: 'Sabotage Party',
@@ -33,7 +33,21 @@ export const MODES: Record<GameMode, { name: string; icon: string; description: 
 // The AI's secret alterations for Sabotage Party: one is picked at random
 // and appended to the randomly selected player's prompt, so the AI
 // recreates that one image from its own rewritten prompt.
-export const TWISTS = ['made of cheese', 'on fire', 'with tiny legs', 'underwater', 'haunted', 'wearing a tutu', 'made of spaghetti', 'in space'];
+// Sabotage alterations: detail-level changes to the player's own
+// on-theme prompt, never genre, mood or material changes - the
+// sabotaged image must blend into the set, not scream out of it.
+export const TWISTS = [
+  'but the main subject is a different color than usual',
+  'but the main subject is a cute baby version',
+  'but there are two of the main subject instead of one',
+  'but the main subject is facing away, seen from behind',
+  'but the main subject is fast asleep',
+  'but the main subject is very small in a wide scene',
+  'but the main subject is wearing a cozy scarf',
+  'but the main subject has big round spots',
+  'but the main subject is jumping in mid-air',
+  'but the main subject is wearing a tiny crown',
+];
 
 export const SUBJECT_GROUPS: { category: string; items: string[] }[] = [
   { category: 'animals', items: ['cat', 'dog', 'octopus', 'dinosaur', 'penguin', 'elephant', 'butterfly', 'crab', 'owl', 'frog', 'snail', 'shark', 'giraffe', 'monkey', 'turtle', 'bat', 'hedgehog', 'llama'] },
@@ -153,24 +167,6 @@ export const DRAW_ENHANCE_PROMPT =
 // subject is known (there is no drawing to work from).
 export function clearSubjectImagePrompt(subject: string): string {
   return `A clear, highly detailed, realistic real-world photograph of ${subject}, natural lighting, realistic materials and textures, sharp focus and crisp edges, with the subject large, centred, fully visible and easy to make out — no blur, no haze, no soft focus, and nothing obscuring it. No text, words, or labels.`;
-}
-
-const CLASSIC_CREATIVE_DIRECTIONS = [
-  'creatively reimagined with inventive background details, expressive character personality and pose, warm cinematic lighting, rich textures, and lively visual storytelling',
-  'elevated with imaginative environmental details, dynamic perspective, vibrant color harmony, atmospheric depth, expressive mood, and artful composition',
-  'brought to life with playful creative flair, richly detailed surroundings, dramatic lighting, expressive action, intricate textures, and striking framing',
-  'expanded into a vivid story-filled scene with imaginative setting details, expressive emotion, moody atmospheric lighting, crisp textures, and bold composition',
-] as const;
-
-// Deterministic per prompt so background pre-generation cache keys match final round generation.
-export function enhanceClassicPrompt(prompt: string): string {
-  const clean = prompt.trim();
-  let hash = 0;
-  for (let i = 0; i < clean.length; i++) {
-    hash = (hash * 31 + clean.charCodeAt(i)) | 0;
-  }
-  const direction = CLASSIC_CREATIVE_DIRECTIONS[Math.abs(hash) % CLASSIC_CREATIVE_DIRECTIONS.length];
-  return `${clean}, ${direction}`;
 }
 
 export const WORD_PAIRS = [['cat', 'tiger'], ['dog', 'wolf'], ['moon', 'sun'], ['pizza', 'cake'], ['beach', 'desert'], ['dragon', 'dinosaur'], ['robot', 'astronaut'], ['library', 'school'], ['coffee', 'tea'], ['guitar', 'violin'], ['ocean', 'lake'], ['king', 'queen'], ['horse', 'zebra'], ['train', 'bus'], ['castle', 'palace'], ['bread', 'croissant'], ['apple', 'orange'], ['lion', 'leopard']];

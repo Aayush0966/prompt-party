@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRoomDraft } from '@/lib/useRoomDraft';
 import type { GameApi } from '@/lib/useGame';
-import { Avatar, Button, MiniBoard, TimerRing, galleryColsClass } from './ui';
+import { Avatar, Button, MiniBoard, TimerRing, galleryGridStyle } from './ui';
 
 // Sabotage Party, reworked: the round deals a theme, everyone prompts on
 // it, and the AI secretly picks ONE prompt at random, rewrites it in its
@@ -29,7 +29,7 @@ export default function Sabotage({ g }: { g: GameApi }) {
   // During the vote the pictures themselves are the vote buttons — there
   // is deliberately no second set of name buttons duplicating them.
   const gallery = (
-    <div className={`grid min-h-0 flex-1 ${galleryColsClass(s.gallery.length)} auto-rows-max content-start gap-3 overflow-y-auto`}>{s.gallery.map((id, i) => {
+    <div className="grid min-h-0 flex-1 gap-3" style={galleryGridStyle(s.gallery.length)}>{s.gallery.map((id, i) => {
       const ownerId = s.imageOwners[id];
       const owner = ownerId ? player(ownerId) : undefined;
       const isMine = ownerId === g.meId;
@@ -37,7 +37,7 @@ export default function Sabotage({ g }: { g: GameApi }) {
       const canVote = !!(voting && ownerId && !pick && !s.guessed.includes(g.meId));
       const cast = () => { if (canVote && ownerId) { setPick(ownerId); g.submitVote(ownerId); } };
       const sabotagedCard = !!r && ownerId === r.owner;
-      return <figure key={id} className={`chunk p-2 ${voted ? 'bg-sun' : ''} ${sabotagedCard ? 'bg-bubblegum' : ''} ${canVote ? 'cursor-pointer' : ''}`} role={canVote ? 'button' : undefined} tabIndex={canVote ? 0 : undefined} aria-label={owner ? `Picture ${i + 1} by ${owner.name}${voted ? ', your vote' : ''}` : `Picture ${i + 1}`} onClick={cast} onKeyDown={e => { if (canVote && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); cast(); } }}>{g.images[id] ? <img src={g.images[id]} alt={`AI image, picture ${i + 1} of ${s.gallery.length}${owner ? ` by ${owner.name}` : ''}`} className="aspect-square w-full rounded-xl object-cover" /> : <div className="skeleton aspect-square animate-shimmer" />}<figcaption className="pt-2 text-center font-extrabold">{owner ? owner.name : `Picture ${i + 1}`}{isMine ? ' (you)' : ''}{voted ? ' · your vote' : ''}{sabotagedCard ? ' · SABOTAGED' : ''}</figcaption></figure>;
+      return <figure key={id} className={`chunk flex min-h-0 min-w-0 flex-col p-2 ${voted ? 'bg-sun' : ''} ${sabotagedCard ? 'bg-bubblegum' : ''} ${canVote ? 'cursor-pointer' : ''}`} role={canVote ? 'button' : undefined} tabIndex={canVote ? 0 : undefined} aria-label={owner ? `Picture ${i + 1} by ${owner.name}${voted ? ', your vote' : ''}` : `Picture ${i + 1}`} onClick={cast} onKeyDown={e => { if (canVote && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); cast(); } }}><span className="relative block min-h-0 flex-1">{g.images[id] ? <img src={g.images[id]} alt={`AI image, picture ${i + 1} of ${s.gallery.length}${owner ? ` by ${owner.name}` : ''}`} className="absolute inset-0 h-full w-full rounded-xl object-contain" /> : <div className="skeleton absolute inset-0 animate-shimmer rounded-xl" />}</span><figcaption className="shrink-0 pt-2 text-center font-extrabold">{owner ? owner.name : `Picture ${i + 1}`}{isMine ? ' (you)' : ''}{voted ? ' · your vote' : ''}{sabotagedCard ? ' · SABOTAGED' : ''}</figcaption></figure>;
     })}</div>
   );
 
@@ -63,7 +63,7 @@ export default function Sabotage({ g }: { g: GameApi }) {
   ) : null;
 
   return <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3">
-    <header className="flex items-center justify-between gap-3"><h1 className="font-display text-4xl">{r ? r.caught ? 'Sabotage caught!' : 'Sabotage slipped through!' : s.phase === 'discuss' ? 'Spot the sabotaged image' : 'Vote out the sabotage'}</h1>{voting && <TimerRing deadline={g.view!.deadline} duration={s.duration} />}</header>
+    <header className="flex items-center justify-between gap-3"><h1 className="font-display text-4xl">{r ? r.caught ? 'Sabotage caught!' : 'Sabotage slipped through!' : s.phase === 'discuss' ? 'Spot the sabotaged image' : 'Vote out the sabotage'}</h1>{!r && <TimerRing deadline={g.view!.deadline} duration={s.duration} />}</header>
     <p className="chunk inline-flex items-center gap-2 self-start bg-sun px-4 py-2 font-display text-xl">🎨 Theme: {s.challenge}</p>
     <MiniBoard players={s.players} meId={g.meId} />
     {r ? (
@@ -85,7 +85,7 @@ export default function Sabotage({ g }: { g: GameApi }) {
             {voting && <p className="text-sm font-bold text-ink/70">Voting is open — chat is paused until the reveal.</p>}
           </section>
         </div>
-        {s.phase === 'vote' && <p className="text-center font-bold">{s.guessed.length} votes locked in. {pick ? 'Your vote is secret until the reveal.' : 'Tap a picture to vote.'}</p>}
+        {s.phase === 'vote' && <div className="flex flex-col items-center gap-1.5"><p className="text-center font-bold">{s.guessed.length} votes locked in. {pick ? 'Your vote is secret until the reveal.' : 'Tap a picture to vote.'}</p><ul className="flex flex-wrap justify-center gap-2" aria-label="Who has voted">{s.players.map(pl => { const has = s.guessed.includes(pl.id); return <li key={pl.id} className={`relative ${has ? '' : 'opacity-40'}`} title={has ? `${pl.name} has voted` : `${pl.name} has not voted yet`}><Avatar index={pl.avatar} size={30} />{has && <span className="absolute -bottom-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full border-2 border-ink bg-mint text-[9px] font-extrabold" aria-hidden>✓</span>}</li>; })}</ul></div>}
       </>
     )}
     {g.isHost && s.phase !== 'vote' && <Button small onClick={g.skip}>{r ? 'Round results' : 'Open voting'}</Button>}

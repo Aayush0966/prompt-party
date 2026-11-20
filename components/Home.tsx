@@ -8,7 +8,7 @@ import ModeSelect from './ModeSelect';
 import { Avatar, Button } from './ui';
 
 export default function Home({ g }: { g: GameApi }) {
-  const [mode, setMode] = useState<GameMode>('classic');
+  const [mode, setMode] = useState<GameMode>('copy');
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [action, setAction] = useState<'host' | 'join' | null>(null);
@@ -25,7 +25,7 @@ export default function Home({ g }: { g: GameApi }) {
   // Enter in the nickname box submits whatever is ready: join when a full
   // room code has been typed, otherwise create a room as host.
   const nicknameEnter = () => { if (codeOk) join(); else create(); };
-  const steps = mode === 'classic' ? ['Write your own prompt', 'Describe the image you get', 'Watch the chain reveal'] : mode === 'draw' ? ['Draw a doodle', 'AI makes it clear', 'Guess the subject'] : mode === 'sabotage' ? ['Write to the theme', 'AI sabotages one image', 'Discuss & vote it out'] : ['Get a secret word', 'Make AI art', 'Find the impostor'];
+  const steps = mode === 'copy' ? ['Study the target picture', 'Write a prompt to copy it', 'Vote for the best match'] : mode === 'draw' ? ['Draw a doodle', 'AI makes it clear', 'Guess the subject'] : mode === 'sabotage' ? ['Write to the theme', 'AI sabotages one image', 'Discuss & vote it out'] : ['Get a secret word', 'Make AI art', 'Find the impostor'];
 
   return (
     <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col overflow-y-auto px-4 py-2 sm:px-8 sm:py-3">
@@ -51,16 +51,16 @@ export default function Home({ g }: { g: GameApi }) {
 
       {g.error && <p role="alert" className="chunk animate-shake border-tomato bg-white p-4 font-bold">{g.error}</p>}
 
-      <div className="grid shrink-0 items-start gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <section className="chunk flex min-w-0 flex-col gap-3 overflow-hidden p-3 sm:p-4" aria-labelledby="host-title">
+      <div className="grid shrink-0 auto-rows-max items-start gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+        <section className="chunk flex min-w-0 flex-col gap-3 p-3 sm:p-4" aria-labelledby="host-title">
           <header className="flex items-center gap-3"><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-[3px] border-ink bg-sun text-2xl" aria-hidden>👑</span><div><h2 id="host-title" className="font-display text-3xl">Host a party</h2><p className="text-sm font-bold text-ink/65">You pick the mode. Friends bring the chaos.</p></div></header>
           <ModeSelect value={mode} onChange={setMode} hideRules />
           <Button tone="sun" disabled={!nameOk || g.busy} onClick={create} className="w-full">{g.busy && action === 'host' ? 'Creating your room…' : 'Create a room →'}</Button>
-          {!nameOk && <p className="-mt-3 text-center text-xs font-bold text-ink/65">Enter your nickname above to get started.</p>}
+          {!nameOk && <p className="mt-1 text-center text-xs font-bold text-ink/65">Enter your nickname above to get started.</p>}
         </section>
 
         <aside className="flex min-w-0 flex-col gap-4">
-          <section className="chunk flex flex-col gap-3 overflow-hidden p-3 sm:p-4" aria-labelledby="join-title">
+          <section className="chunk flex flex-col gap-3 p-3 sm:p-4" aria-labelledby="join-title">
             <header className="flex items-center gap-3"><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-[3px] border-ink bg-bubblegum text-2xl" aria-hidden>🎟️</span><div><h2 id="join-title" className="font-display text-3xl">Join friends</h2><p className="text-sm font-bold text-ink/65">Already got an invite? You’re in the right place.</p></div></header>
             <form className="flex flex-col gap-3" onSubmit={e => { e.preventDefault(); join(); }}>
               <label htmlFor="room-code" className="font-extrabold">Your 4-letter room code</label>

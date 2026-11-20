@@ -1,6 +1,6 @@
 const { HostEngine } = require('../../lib/engine.ts');
 
-function fixture(mode = 'classic', count = 3) {
+function fixture(mode = 'copy', count = 3) {
   const realSet = global.setTimeout, realClear = global.clearTimeout, realFetch = global.fetch, realNow = Date.now;
   let clock = 100000, seq = 0;
   const timers = new Map(), messages = [], requests = [];

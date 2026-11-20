@@ -1,4 +1,4 @@
-export type GameMode = 'classic' | 'sabotage' | 'draw' | 'impostor';
+export type GameMode = 'copy' | 'sabotage' | 'draw' | 'impostor';
 export interface PrivateRound { round: number; word?: string }
 
 // Why image generation failed, when it failed: the daily free allocation is
@@ -6,23 +6,6 @@ export interface PrivateRound { round: number; word?: string }
 export type GenFailureKind = 'limit-reached' | 'ai-unavailable';
 
 export type Phase = 'lobby' | 'discuss' | 'vote' | 'write' | 'generating' | 'guess' | 'reveal' | 'scores' | 'final';
-
-export type AlbumStepKind = 'prompt' | 'image' | 'description';
-
-export interface AlbumStep {
-  kind: AlbumStepKind;
-  playerId: string;
-  text?: string;
-  image?: string;
-}
-
-export interface Album {
-  id: string;
-  originId: string;
-  steps: AlbumStep[];
-  touchedBy: string[];
-  done: boolean;
-}
 
 export interface Player {
   id: string;
@@ -62,6 +45,17 @@ export interface SabotageResult {
   votes: Record<string, string>;
 }
 
+// Copy the Picture result, published once the vote resolves: the
+// secret target prompt, every player's copy with the prompt they
+// wrote and the votes it earned, and the winning player (null on a
+// tie for first place).
+export interface CopyResult {
+  targetPrompt: string;
+  winner: string | null;
+  entries: { imageId: string; owner: string; prompt: string; votes: number }[];
+  votes: Record<string, string>;
+}
+
 export interface GameState {
   discussion: { id: string; player: string; text: string }[];
   mode: GameMode;
@@ -72,8 +66,14 @@ export interface GameState {
   choices: string[];
   imageOwners: Record<string, string>;
   impostorResult: { impostor: string; word: string; otherWord: string; caught: boolean; eliminated: string | null; votes: Record<string, string> } | null;
-  albums: Album[];
-  heldAlbums: Record<string, string>;
+  copyResult: CopyResult | null;
+  // Copy the Picture only, and only while the vote is open: who has
+  // picked which copy (voter id -> owner id), shown live on the
+  // pictures. Other modes keep their votes secret until the reveal,
+  // so this stays empty for them.
+  copyVotes: Record<string, string>;
+  /** Image id of the Copy the Picture target, while it is on screen. */
+  targetImage: string;
   code: string;
   hostId: string;
   phase: Phase;
