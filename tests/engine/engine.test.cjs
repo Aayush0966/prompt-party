@@ -37,6 +37,7 @@ test('Copy the Picture: a secret target is dealt, everyone recreates it, the roo
 
     // p1's copy collects all three votes (self-vote included).
     f.engine.vote('p0', 'p1');
+    assert.deepEqual(f.engine.snapshot().copyVotes, { p0: 'p1' }, 'copy votes are visible live while the vote is open');
     f.engine.vote('p1', 'p1');
     f.engine.vote('p2', 'p1');
     s = f.engine.snapshot();

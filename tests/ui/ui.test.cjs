@@ -26,9 +26,11 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
     c.ids.forEach((id) => c.engine.prompt(id, `copy by ${id}`));
     await c.advance(900);
     assert.equal(c.engine.snapshot().phase, 'vote');
+    c.engine.vote('p2', 'p1');
     const copyVoteHtml = render('Copy', api(c));
     assert.ok(copyVoteHtml.includes('Which copy matches best?'));
     assert.ok(!copyVoteHtml.includes('copy by p0'), 'prompts stay hidden while voting');
+    assert.ok(copyVoteHtml.includes('title="p2"'), 'a cast vote shows the voter avatar on the picked copy live');
     c.engine.vote('p0', 'p1'); c.engine.vote('p1', 'p1'); c.engine.vote('p2', 'p1');
     assert.equal(c.engine.snapshot().phase, 'reveal');
     const copyRevealHtml = render('Copy', api(c));
@@ -36,6 +38,7 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
     assert.ok(copyRevealHtml.includes('copy by p1'), 'reveal shows the prompt behind the winning copy');
     assert.ok(copyRevealHtml.includes('The target was made from:'), 'reveal publishes the target prompt');
     assert.ok(copyRevealHtml.includes('+250'), 'three votes plus the bonus pay 250');
+    assert.ok(copyRevealHtml.includes('title="p2, Host, p1"'), 'the reveal names who voted for the winning copy');
   } finally { c.restore(); }
   const f = fixture('sabotage');
   try {
@@ -53,6 +56,7 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
     assert.ok(discussHtml.includes('Theme:'), 'discuss screen repeats the theme');
     f.engine.skip();
     assert.ok(render('Sabotage', api(f)).includes('Vote out the sabotage'));
+    assert.ok(render('Sabotage', api(f)).includes('Who has voted'), 'the vote screen shows who has voted so far');
     f.ids.forEach(id => f.engine.vote(id, 'p0'));
     const sabRevealHtml = render('Sabotage', api(f));
     assert.ok(sabRevealHtml.includes('The AI sabotaged'), 'reveal names the sabotaged player');

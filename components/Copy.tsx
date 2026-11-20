@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRoomDraft } from '@/lib/useRoomDraft';
 import type { GameApi } from '@/lib/useGame';
-import { Avatar, Button, RoundPips, TimerRing, galleryColsClass, useNow } from './ui';
+import { Avatar, Button, RoundPips, TimerRing, VoterChips, galleryGridStyle, useNow } from './ui';
 
 // Copy the Picture: everyone studies the same AI-made target, writes a
 // prompt to recreate it, the AI redraws everyone's words, and the room
@@ -168,14 +168,18 @@ function CopyVote({ g }: { g: GameApi }) {
         <TimerRing deadline={deadline} duration={s.duration} />
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto lg:flex-row lg:items-start lg:gap-6 lg:overflow-visible">
-        <div className="mx-auto w-[min(100%,30dvh)] shrink-0 lg:sticky lg:top-0 lg:w-[300px]">
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden lg:flex-row lg:gap-6">
+        <div className="mx-auto w-[min(100%,24dvh)] shrink-0 lg:w-[280px] lg:self-start">
           <TargetCard g={g} caption="🎯 The target" />
         </div>
-        <div className={`grid min-w-0 flex-1 grid-cols-2 gap-3 ${galleryColsClass(s.gallery.length)}`}>
+        {/* Fit-first gallery: rows share the available height equally
+            (galleryGridStyle), so 2 or 8 copies all stay on screen —
+            pictures shrink, nothing scrolls, nothing is cropped. */}
+        <div className="grid min-h-0 min-w-0 flex-1 gap-3" style={galleryGridStyle(s.gallery.length)}>
           {s.gallery.map((id) => {
             const ownerId = s.imageOwners[id];
             const isPick = !!ownerId && myPick === ownerId;
+            const voters = ownerId ? Object.entries(s.copyVotes).filter(([, owner]) => owner === ownerId).map(([voter]) => voter) : [];
             return (
               <figure
                 key={id}
@@ -190,18 +194,25 @@ function CopyVote({ g }: { g: GameApi }) {
                     vote(ownerId);
                   }
                 }}
-                className={`relative min-w-0 rounded-2xl border-[3px] border-ink p-1.5 shadow-chunk-sm transition ${
+                className={`relative flex min-h-0 min-w-0 flex-col rounded-2xl border-[3px] border-ink p-1.5 shadow-chunk-sm transition ${
                   isPick ? 'bg-sun' : voted ? 'bg-white opacity-80' : 'cursor-pointer bg-white hover:-translate-y-0.5'
                 }`}
               >
-                {g.images[id] ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={g.images[id]} alt="A player's copy of the target" className="aspect-square w-full rounded-xl object-cover" />
-                ) : (
-                  <div className="skeleton aspect-square w-full animate-shimmer rounded-xl" aria-hidden />
-                )}
+                <span className="relative block min-h-0 flex-1">
+                  {g.images[id] ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={g.images[id]} alt="A player's copy of the target" className="absolute inset-0 h-full w-full rounded-xl object-contain" />
+                  ) : (
+                    <div className="skeleton absolute inset-0 animate-shimmer rounded-xl" aria-hidden />
+                  )}
+                  {voters.length > 0 && (
+                    <span className="absolute bottom-1 left-1">
+                      <VoterChips voters={voters} players={s.players} />
+                    </span>
+                  )}
+                </span>
                 <figcaption className="flex items-center justify-center px-1 py-1 text-center text-xs font-extrabold">
-                  {isPick ? '✓ your vote' : ' '}
+                  {isPick ? '✓ your vote' : ' '}
                 </figcaption>
               </figure>
             );
@@ -274,6 +285,7 @@ function CopyReveal({ g }: { g: GameApi }) {
             .map((e) => {
               const maker = byId(e.owner);
               const pts = points(e.owner, e.votes);
+              const voters = Object.keys(r.votes).filter((v) => r.votes[v] === e.owner);
               return (
                 <li key={e.imageId} className={`chunk flex gap-3 p-3 ${r.winner === e.owner ? 'bg-sun' : ''}`}>
                   {g.images[e.imageId] ? (
@@ -296,6 +308,7 @@ function CopyReveal({ g }: { g: GameApi }) {
                       <span className="rounded-full border-2 border-ink bg-white px-2 py-0.5">
                         {e.votes} vote{e.votes === 1 ? '' : 's'}
                       </span>
+                      <VoterChips voters={voters} players={s.players} size={20} />
                       {pts > 0 && <span className="text-ink/70">+{pts}</span>}
                     </p>
                   </div>
