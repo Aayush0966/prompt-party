@@ -597,7 +597,7 @@ test('Failed generation shows a clear error and supports retryGeneration', async
 });
 
 test('Daily limit failure shows the limit message, not a generic outage', async () => {
-  const f = fixture('classic');
+  const f = fixture('copy');
   global.fetch = async (_url, init) => {
     f.requests.push(JSON.parse(init.body));
     return { ok: false, status: 429, json: async () => ({ error: 'limit-reached' }) };
@@ -610,7 +610,7 @@ test('Daily limit failure shows the limit message, not a generic outage', async 
     assert.equal(s.phase, 'generating');
     assert.equal(s.genError, 'AI image generation limit reached for today. You can play again tomorrow.');
     assert.equal(s.genErrorKind, 'limit-reached');
-    assert.equal(s.albums.every((a) => a.steps.length === 0), true);
+    assert.equal(s.gallery.length, 0, 'no images are created when generation fails');
   } finally { f.restore(); }
 });
 

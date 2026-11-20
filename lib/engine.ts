@@ -673,6 +673,7 @@ export class HostEngine {
     } catch (err) {
       if (stale()) return;
       this.genError = err instanceof Error ? err.message : 'Local model is unavailable.';
+      this.genErrorKind = genFailureOf(err).kind;
       this.emit();
     }
   }
