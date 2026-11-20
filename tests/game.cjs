@@ -227,7 +227,7 @@ test('Impostor conceals roles until voting, scores teams, picks a random imposto
       f.engine.vote(impostor, impostor); assert.equal(f.engine.snapshot().guessed.length, 0);
       f.ids.forEach(id => f.engine.vote(id, id === impostor ? f.ids.find(p => p !== id) : impostor));
       const result = f.engine.snapshot().impostorResult;
-      assert.equal(result.impostor, impostor); assert.equal(result.caught, true);
+      assert.deepEqual(result.impostors, [impostor]); assert.equal(result.caught, true);
       assert.equal(Object.keys(f.engine.snapshot().imageOwners).length, 4);
       f.engine.skip();
       const delta = f.engine.snapshot().roundDelta;
@@ -256,7 +256,7 @@ test('Impostor plays with two players, ties mean survival, and the impostor is r
     const r2 = two.engine.snapshot().impostorResult;
     assert.equal(r2.caught, false, 'a 1-1 tie lets the impostor survive');
     assert.equal(r2.eliminated, null);
-    assert.equal(two.engine.snapshot().players.find(p => p.id === r2.impostor).score, 300);
+    assert.equal(two.engine.snapshot().players.find(p => p.id === r2.impostors[0]).score, 300);
   } finally { two.restore(); }
   const f = fixture('impostor', 3);
   try {
@@ -266,14 +266,14 @@ test('Impostor plays with two players, ties mean survival, and the impostor is r
     f.engine.vote('p0', 'p1'); f.engine.vote('p1', 'p2'); f.engine.vote('p2', 'p0');
     const r = f.engine.snapshot().impostorResult;
     assert.equal(r.caught, false); assert.equal(r.eliminated, null);
-    assert.equal(f.engine.snapshot().players.find(p => p.id === r.impostor).score, 300);
+    assert.equal(f.engine.snapshot().players.find(p => p.id === r.impostors[0]).score, 300);
     f.engine.skip(); f.engine.skip();
     // The next round draws a fresh impostor at random: it may be the same
     // player again, so the test only checks the round plays through with a
     // valid impostor.
     f.ids.forEach(id => f.engine.prompt(id, 'mystery'));
     await f.advance(900); f.engine.skip(); await f.advance(20000);
-    assert.ok(f.ids.includes(f.engine.snapshot().impostorResult.impostor));
+    assert.ok(f.ids.includes(f.engine.snapshot().impostorResult.impostors[0]));
   } finally { f.restore(); }
 });
 

@@ -26,7 +26,7 @@ export const MODES: Record<GameMode, { name: string; icon: string; description: 
     name: 'The Impostor',
     icon: '🕵️',
     description: 'One secret word doesn’t belong.',
-    rules: '3 rounds with a new impostor. Needs 2+ players. Write for 60 seconds, discuss all images for 30, then vote in 20. Catch the impostor: the team earns 200 each. Otherwise the impostor earns 300. Ties mean survival.',
+    rules: '3 rounds with a new impostor. Needs 2+ players. Write for 60 seconds, discuss all images for 30, then vote in 20. Catch the impostor: the team earns 200 each. Otherwise the impostor earns 300. Ties mean survival. With 6 or more players there are two impostors, and they know each other.',
   },
 };
 

@@ -1,5 +1,7 @@
 export type GameMode = 'copy' | 'sabotage' | 'draw' | 'impostor';
-export interface PrivateRound { round: number; word?: string }
+/** The secret a player is dealt for the round. In The Impostor, `partner` is
+    the other impostor's id — only set for impostors, only in games with two. */
+export interface PrivateRound { round: number; word?: string; partner?: string }
 
 // Why image generation failed, when it failed: the daily free allocation is
 // used up ('limit-reached'), or the provider is down ('ai-unavailable').
@@ -65,7 +67,10 @@ export interface GameState {
   sabotageResult: SabotageResult | null;
   choices: string[];
   imageOwners: Record<string, string>;
-  impostorResult: { impostor: string; word: string; otherWord: string; caught: boolean; eliminated: string | null; votes: Record<string, string> } | null;
+  impostorResult: { impostors: string[]; word: string; otherWord: string; caught: boolean; eliminated: string | null; votes: Record<string, string> } | null;
+  /** How many impostors this round has (1, or 2 when the room has 6+ players).
+      The count is public — the identities stay secret until the reveal. */
+  impostorCount: number;
   copyResult: CopyResult | null;
   // Copy the Picture only, and only while the vote is open: who has
   // picked which copy (voter id -> owner id), shown live on the
