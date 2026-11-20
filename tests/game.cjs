@@ -73,6 +73,7 @@ test('Copy the Picture: a secret target is dealt, everyone recreates it, the roo
     f.ids.forEach((id) => assert.ok(f.requests.some((r) => r.prompt === `copy by ${id}`)));
 
     f.engine.vote('p0', 'p1');
+    assert.deepEqual(f.engine.snapshot().copyVotes, { p0: 'p1' }, 'copy votes are visible live while the vote is open');
     f.engine.vote('p1', 'p1');
     f.engine.vote('p2', 'p1');
     s = f.engine.snapshot();
@@ -404,9 +405,11 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
     c.ids.forEach((id) => c.engine.prompt(id, `copy by ${id}`));
     await c.advance(900);
     assert.equal(c.engine.snapshot().phase, 'vote');
+    c.engine.vote('p2', 'p1');
     const copyVoteHtml = render('Copy', api(c));
     assert.ok(copyVoteHtml.includes('Which copy matches best?'));
     assert.ok(!copyVoteHtml.includes('copy by p0'), 'prompts stay hidden while voting');
+    assert.ok(copyVoteHtml.includes('title="p2"'), 'a cast vote shows the voter avatar on the picked copy live');
     c.engine.vote('p0', 'p1'); c.engine.vote('p1', 'p1'); c.engine.vote('p2', 'p1');
     assert.equal(c.engine.snapshot().phase, 'reveal');
     const copyRevealHtml = render('Copy', api(c));

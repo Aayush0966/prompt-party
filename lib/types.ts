@@ -63,6 +63,11 @@ export interface GameState {
   imageOwners: Record<string, string>;
   impostorResult: { impostor: string; word: string; otherWord: string; caught: boolean; eliminated: string | null; votes: Record<string, string> } | null;
   copyResult: CopyResult | null;
+  // Copy the Picture only, and only while the vote is open: who has
+  // picked which copy (voter id -> owner id), shown live on the
+  // pictures. Other modes keep their votes secret until the reveal,
+  // so this stays empty for them.
+  copyVotes: Record<string, string>;
   /** Image id of the Copy the Picture target, while it is on screen. */
   targetImage: string;
   code: string;

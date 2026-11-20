@@ -155,6 +155,36 @@ export function galleryColsClass(count: number): string {
   return 'grid-cols-2 sm:grid-cols-4';
 }
 
+// Fit-first gallery sizing: columns AND rows are both derived from
+// the picture count, and every row is an equal share of the area's
+// height (minmax(0, 1fr)), so a gallery of 2 or 8 pictures always
+// fits its bounded area exactly — pictures shrink, nothing scrolls
+// and nothing is cropped off-screen.
+export function galleryGridStyle(count: number): { gridTemplateColumns: string; gridTemplateRows: string } {
+  const cols = count <= 2 ? Math.max(1, count) : count <= 4 ? 2 : count <= 6 ? 3 : 4;
+  const rows = Math.max(1, Math.ceil(count / cols));
+  return {
+    gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+    gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+  };
+}
+
+// A stack of voter avatars: who picked this picture. Names ride in
+// the title so a hover (or a test) can read the full list.
+export function VoterChips({ voters, players, size = 22 }: { voters: string[]; players: Player[]; size?: number }) {
+  if (!voters.length) return null;
+  const byId = (id: string) => players.find((p) => p.id === id);
+  return (
+    <span className="flex -space-x-1.5" title={voters.map((v) => byId(v)?.name ?? 'Someone').join(', ')}>
+      {voters.map((v) => (
+        <span key={v} className="rounded-full border-2 border-ink bg-white">
+          <Avatar index={byId(v)?.avatar ?? 0} size={size} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
 export function MiniBoard({ players, meId }: { players: Player[]; meId: string }) {
   const sorted = [...players].sort((a, b) => b.score - a.score);
   return (

@@ -220,6 +220,7 @@ export class HostEngine {
       imageOwners: showOwners ? Object.fromEntries(this.gallery.map((g) => [g.id, g.owner])) : {},
       impostorResult: this.impostorResult,
       copyResult: this.copyResult ? { ...this.copyResult, entries: this.copyResult.entries.map((e) => ({ ...e })), votes: { ...this.copyResult.votes } } : null,
+      copyVotes: this.mode === 'copy' && this.phase === 'vote' ? Object.fromEntries(Object.entries(this.guesses).map(([id, g]) => [id, g.target])) : {},
       targetImage: this.mode === 'copy' && ['write', 'vote', 'reveal'].includes(this.phase) ? this.targetImageId : '',
       code: this.o.code,
       hostId: this.o.hostId,
