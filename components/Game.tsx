@@ -8,6 +8,7 @@ import JoinInvite from './JoinInvite';
 import RoomNav from './RoomNav';
 import Home from './Home';
 import Lobby from './Lobby';
+import Copy from './Copy';
 import Write from './Write';
 import Generating from './Generating';
 import Guess from './Guess';
@@ -54,6 +55,7 @@ export default function Game() {
     );
   } else if (!s) screen = g.inviteCode ? <JoinInvite g={g} /> : <Home g={g} />;
   else if (s.phase === 'lobby') screen = <Lobby g={g} />;
+  else if (s.mode === 'copy' && (s.phase === 'write' || s.phase === 'vote' || s.phase === 'reveal')) screen = <Copy g={g} />;
   else if (s.phase === 'write') screen = s.mode === 'draw' ? <Draw g={g} /> : <Write g={g} />;
   else if (s.mode === 'sabotage' && (s.phase === 'discuss' || s.phase === 'vote' || s.phase === 'reveal')) screen = <Sabotage g={g} />;
   else if (s.phase === 'discuss' || s.phase === 'vote' || (s.phase === 'reveal' && s.mode === 'impostor')) screen = <Impostor g={g} />;

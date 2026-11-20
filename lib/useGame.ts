@@ -6,11 +6,9 @@ import { clearRoomSession, readCheckpoint, readRoomSession, saveCheckpoint, save
 import { clearInviteUrl, inviteCodeFromSearch, savedNickname } from './navigation';
 import { HostEngine } from './engine';
 import { chunkString, shrinkImage } from './image';
-import { isValidRevealView, type RevealView } from '@/lib/reveal-sync';
 import { randomCode, sleep, waitFor } from './util';
 import type { GameMode, GameState, PrivateRound } from './types';
 
-export type { RevealView };
 
 const IMG_BUFFER_TTL_MS = 10000;
 
@@ -29,10 +27,6 @@ export interface GameApi {
   submitSketch: (image: string) => void;
   submitVote: (target: string) => void;
   sendChat: (text: string) => void;
-  revealView: RevealView | null;
-  sendRevealView: (v: RevealView) => void;
-  requestRevealView: () => void;
-  selectAlbum: (index: number) => void;
   requestImage: (imgId: string) => void;
   view: View | null;
   images: Record<string, string>;
@@ -97,7 +91,6 @@ export function useGame(): GameApi {
   const [restoring, setRestoring] = useState(true);
   const [reconnecting, setReconnecting] = useState(false);
   const [pendingVote, setPendingVote] = useState<{ round: number; target: string } | null>(null);
-  const [revealView, setRevealView] = useState<RevealView | null>(null);
   const recoveryStarted = useRef(false);
   const disconnectTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const resubscribeAttempts = useRef(0);
@@ -107,7 +100,6 @@ export function useGame(): GameApi {
   const hostIdRef = useRef('');
   const chRef = useRef<any>(null);
   const engineRef = useRef<HostEngine | null>(null);
-  const revealViewRef = useRef<RevealView | null>(null);
   const lastPhaseRef = useRef('');
   const bufs = useRef<Record<string, { n: number; parts: string[]; got: number }>>({});
   const sketchBufs = useRef<Record<string, { n: number; parts: string[]; got: number }>>({});
@@ -119,9 +111,6 @@ export function useGame(): GameApi {
       // Strictly newer revisions only: an equal-rev replay used to replace
       // the view and extend the deadline.
       if (prev && prev.state.code === s.code && prev.state.rev >= s.rev) return prev;
-      if (s.mode === 'classic' && s.phase === 'reveal' && lastPhaseRef.current && lastPhaseRef.current !== 'reveal') {
-        setImages({});
-      }
       lastPhaseRef.current = s.phase;
       return { state: s, deadline: Date.now() + s.endsIn };
     });
@@ -175,11 +164,6 @@ export function useGame(): GameApi {
     else if (m.t === 'private-request') eng.requestPrivate(m.id, m.round);
     else if (m.t === 'state-request') eng.snapshot && chRef.current?.send({ type: 'broadcast', event: 'msg', payload: { t: 'state', state: eng.snapshot() } });
     else if (m.t === 'img-request') eng.requestImage(m.id, typeof m.imgId === 'string' ? m.imgId : m.id);
-    else if (m.t === 'reveal-view-request') {
-      if (revealViewRef.current) {
-        chRef.current?.send({ type: 'broadcast', event: 'msg', payload: { t: 'reveal-view', id: idRef.current, ...revealViewRef.current } });
-      }
-    }
     else if (m.t === 'prompt') eng.prompt(m.id, m.text);
     else if (m.t === 'draft') eng.draft(m.id, m.text, m.round);
     else if (m.t === 'sketch') eng.sketch(m.id, m.image);
@@ -207,7 +191,6 @@ export function useGame(): GameApi {
     chRef.current = null;
     engineRef.current?.destroy();
     engineRef.current = null;
-    revealViewRef.current = null;
     lastPhaseRef.current = '';
     gotState.current = false;
     hostIdRef.current = '';
@@ -215,7 +198,6 @@ export function useGame(): GameApi {
     setView(null);
     setPrivateRound(null);
     setPendingVote(null);
-    setRevealView(null);
     setImages({});
     setMine([]);
     setClosed(false);
@@ -269,11 +251,6 @@ export function useGame(): GameApi {
           setClosed(true);
           clearRoomSession();
         } else if (m.t === 'private' && m.to === idRef.current) setPrivateRound(m.data);
-        else if (m.t === 'reveal-view') {
-          if (m.id === hostIdRef.current && isValidRevealView(m)) {
-            setRevealView({ album: m.album, count: m.count, seg: m.seg, segProgress: m.segProgress, focalFrac: m.focalFrac });
-          }
-        }
         else if (m.t === 'img') {
           if (!m.to || m.to === idRef.current) handleImg(m);
         }
@@ -318,7 +295,7 @@ export function useGame(): GameApi {
     (Object.values(ch.presenceState()) as any[][]).flat().some((p: any) => p && p.host);
 
   const createRoom = useCallback(
-    async (name: string, mode: GameMode = 'classic', recovery?: { room: RoomSession; checkpoint: string }) => {
+    async (name: string, mode: GameMode = 'copy', recovery?: { room: RoomSession; checkpoint: string }) => {
       setError('');
       if (!getSupabase()) {
         setError('This party is offline right now — try again in a bit.');
@@ -435,7 +412,7 @@ export function useGame(): GameApi {
         if (!gotState.current) throw new Error('The host did not answer. Try again.');
         // Save the session only now that the join succeeded: a failed join
         // used to overwrite a good session and auto-rejoin the dead room.
-        saveRoomSession({ code, name, role: 'player', mode: 'classic' });
+        saveRoomSession({ code, name, role: 'player', mode: 'copy' });
         setBusy(false);
       } catch (e: any) {
         clearRoomSession();
@@ -541,19 +518,6 @@ export function useGame(): GameApi {
     if (round) sendToHost({ t: 'private-request', id: idRef.current, round });
   }, [round, sendToHost]);
 
-  const sendRevealView = useCallback((v: RevealView) => {
-    revealViewRef.current = v;
-    chRef.current?.send({ type: 'broadcast', event: 'msg', payload: { t: 'reveal-view', id: idRef.current, ...v } });
-  }, []);
-
-  const requestRevealView = useCallback(() => {
-    sendToHost({ t: 'reveal-view-request', id: idRef.current });
-  }, [sendToHost]);
-
-  const selectAlbum = useCallback((index: number) => {
-    engineRef.current?.selectAlbum(index);
-  }, []);
-
   const requestImage = useCallback(
     (imgId: string) => {
       sendToHost({ t: 'img-request', id: idRef.current, imgId });
@@ -604,10 +568,6 @@ export function useGame(): GameApi {
       setImages({});
       setMine([]);
     }
-    if (phase && phase !== 'reveal') {
-      setRevealView(null);
-      revealViewRef.current = null;
-    }
   }, [phase]);
 
   useEffect(() => {
@@ -646,10 +606,6 @@ export function useGame(): GameApi {
     },
     sendChat: (text) => sendToHost({ t: 'chat', id: idRef.current, text }),
     submitVote: (target) => { if (round && phase === 'vote') setPendingVote({ round, target }); },
-    revealView,
-    sendRevealView,
-    requestRevealView,
-    selectAlbum,
     requestImage,
     view,
     images,

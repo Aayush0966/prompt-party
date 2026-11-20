@@ -11,7 +11,7 @@ export interface RoomSession {
 }
 const ROOM_KEY = 'pp_room';
 const ENGINE_KEY = 'pp_engine';
-const MODES: GameMode[] = ['classic', 'draw', 'sabotage', 'impostor'];
+const MODES: GameMode[] = ['copy', 'draw', 'sabotage', 'impostor'];
 // Auto-recovery is only for a recent accidental refresh, not a return hours
 // later to a room that has long since closed.
 const SESSION_MAX_AGE_MS = 2 * 60 * 60 * 1000;

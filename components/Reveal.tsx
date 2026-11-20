@@ -3,11 +3,9 @@
 import { useEffect, useState } from 'react';
 import type { GameApi } from '@/lib/useGame';
 import { cx } from '@/lib/util';
-import ClassicReveal from './ClassicReveal';
 import { Avatar, Button, MiniBoard } from './ui';
 
 export default function Reveal({ g }: { g: GameApi }) {
-  if (g.view!.state.mode === 'classic') return <ClassicReveal g={g} />;
   return <RoundReveal g={g} />;
 }
 
@@ -72,7 +70,7 @@ function RoundReveal({ g }: { g: GameApi }) {
             )}
           </div>
           <p className="animate-rise text-center text-base font-extrabold" style={{ animationDelay: '300ms' }}>
-            {s.mode === 'classic' ? (r.fooled === 0 ? 'Nobody was fooled.' : r.fooled === 1 ? 'Fooled 1 player.' : `Fooled ${r.fooled} players.`) : r.ownerPoints ? `+${r.ownerPoints}: nobody guessed it!` : 'Spotted! Correct guesses scored points.'}
+            {r.ownerPoints ? `+${r.ownerPoints}: nobody guessed it!` : 'Spotted! Correct guesses scored points.'}
           </p>
           <blockquote
             className="chunk animate-rise bg-white px-4 py-4 text-xl font-bold leading-snug"

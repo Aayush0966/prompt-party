@@ -13,32 +13,32 @@ const { SAMPLE_SKETCH: sketch } = require('../support/fakes.cjs');
 test('Home/lobby selectors and every new phase render meaningful controls and reveals', async () => {
   const render = (name, g) => renderToStaticMarkup(React.createElement(require(`../../components/${name}.tsx`).default, { g }));
   const api = f => ({ view: { state: f.engine.snapshot(), deadline: Date.now() + f.engine.snapshot().endsIn }, privateRound: f.secret('p0'), images: {}, mine: [], meId: 'p0', isHost: true, configured: true, busy: false, error: '', setMode() {}, submitPrompt() {}, sendDraft() {}, submitSketch() {}, submitSabotage() {}, submitGuess() {}, submitVote() {}, sendChat() {}, clearError() {}, skip() {} });
-  const c = fixture('classic');
+  const c = fixture('copy');
   try {
     c.engine.start();
-    assert.ok(render('Write', api(c)).includes('Write your own starting prompt'));
-    c.ids.forEach((id) => c.engine.prompt(id, `origin ${id}`));
+    assert.equal(c.engine.snapshot().phase, 'generating', 'the round opens by generating the target');
+    await c.advance(100);
+    assert.equal(c.engine.snapshot().phase, 'write');
+    const copyWriteHtml = render('Copy', api(c));
+    assert.ok(copyWriteHtml.includes('Recreate it with words'));
+    assert.ok(copyWriteHtml.includes('Copy this picture'), 'the target is on screen while writing');
+    assert.ok(copyWriteHtml.includes('press Enter to lock it in'), 'prompt box hints Enter locks in');
+    c.ids.forEach((id) => c.engine.prompt(id, `copy by ${id}`));
     await c.advance(900);
-    assert.ok(render('Write', api(c)).includes('Describe what you see'));
-    c.ids.forEach((id) => c.engine.prompt(id, `desc r2 ${id}`));
-    await c.advance(900);
-    c.ids.forEach((id) => c.engine.prompt(id, `desc r3 ${id}`));
-    await c.advance(900);
-    const revealHtml = render('Reveal', api(c));
-    assert.ok(revealHtml.includes('The Chain Reveal'));
-    assert.ok(revealHtml.includes('Album 1 of 3'));
-    assert.ok(revealHtml.includes('1 / 6 steps'));
-    assert.ok(revealHtml.includes('Prompt'));
-    assert.ok(!revealHtml.includes('Description'), 'steps reveal one by one from top to bottom');
-    assert.ok(!revealHtml.includes('role="timer"'), 'no timer during album reveal');
-    c.engine.skip();
-    assert.ok(render('Reveal', api(c)).includes('Album 2 of 3'));
-    c.engine.skip();
-    assert.ok(render('Reveal', api(c)).includes('Album 3 of 3'));
-    c.engine.skip();
-    const finalHtml = render('Final', api(c));
-    assert.ok(finalHtml.includes('What a chain!'));
-    assert.ok(!finalHtml.includes('points'));
+    assert.equal(c.engine.snapshot().phase, 'vote');
+    c.engine.vote('p2', 'p1');
+    const copyVoteHtml = render('Copy', api(c));
+    assert.ok(copyVoteHtml.includes('Which copy matches best?'));
+    assert.ok(!copyVoteHtml.includes('copy by p0'), 'prompts stay hidden while voting');
+    assert.ok(copyVoteHtml.includes('title="p2"'), 'a cast vote shows the voter avatar on the picked copy live');
+    c.engine.vote('p0', 'p1'); c.engine.vote('p1', 'p1'); c.engine.vote('p2', 'p1');
+    assert.equal(c.engine.snapshot().phase, 'reveal');
+    const copyRevealHtml = render('Copy', api(c));
+    assert.ok(copyRevealHtml.includes('copy wins!'), 'reveal names the winning copy');
+    assert.ok(copyRevealHtml.includes('copy by p1'), 'reveal shows the prompt behind the winning copy');
+    assert.ok(copyRevealHtml.includes('The target was made from:'), 'reveal publishes the target prompt');
+    assert.ok(copyRevealHtml.includes('+250'), 'three votes plus the bonus pay 250');
+    assert.ok(copyRevealHtml.includes('title="p2, Host, p1"'), 'the reveal names who voted for the winning copy');
   } finally { c.restore(); }
   const f = fixture('sabotage');
   try {
@@ -56,6 +56,7 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
     assert.ok(discussHtml.includes('Theme:'), 'discuss screen repeats the theme');
     f.engine.skip();
     assert.ok(render('Sabotage', api(f)).includes('Vote out the sabotage'));
+    assert.ok(render('Sabotage', api(f)).includes('Who has voted'), 'the vote screen shows who has voted so far');
     f.ids.forEach(id => f.engine.vote(id, 'p0'));
     const sabRevealHtml = render('Sabotage', api(f));
     assert.ok(sabRevealHtml.includes('The AI sabotaged'), 'reveal names the sabotaged player');
@@ -100,7 +101,7 @@ test('Scores and winner screens offer the host a mode change; text boxes hint th
     assert.equal(d.engine.snapshot().phase, 'scores');
     const hostScores = render('Scores', api(d));
     assert.ok(hostScores.includes('Switch mode (ends this game)'), 'host sees a mode switch on the scores screen');
-    assert.ok(hostScores.includes('Classic'), 'other modes are offered on the scores screen');
+    assert.ok(hostScores.includes('Copy the Picture'), 'other modes are offered on the scores screen');
     const guestScores = render('Scores', { ...api(d), isHost: false });
     assert.ok(!guestScores.includes('Switch mode'), 'guests do not get the mode switch');
     await d.advance(1000000);
@@ -109,15 +110,15 @@ test('Scores and winner screens offer the host a mode change; text boxes hint th
     assert.ok(finalHtml.includes('Pick your party'), 'host gets the mode picker on the winner screen');
     assert.ok(finalHtml.includes('Play again'), 'winner screen still offers Play again');
     assert.ok(finalHtml.includes('points'), 'scored winner screen shows the winners');
-    // Regression: picking Classic for the next game must not flip the
-    // winner screen into the Classic layout and hide the winners.
-    d.engine.setMode('classic');
-    const classicPickHtml = render('Final', api(d));
-    assert.ok(classicPickHtml.includes('points'), 'picking Classic keeps the winners on screen');
-    assert.ok(!classicPickHtml.includes('What a chain!'), 'picking Classic does not swap in the Classic end screen');
-    assert.ok(classicPickHtml.includes('Play again'), 'Play again survives the Classic pick');
+    // Regression: picking a different mode for the next game must not
+    // disturb the winner screen - the pick is only recorded.
+    d.engine.setMode('copy');
+    const copyPickHtml = render('Final', api(d));
+    assert.ok(copyPickHtml.includes('points'), 'picking Copy keeps the winners on screen');
+    assert.ok(copyPickHtml.includes('Play again'), 'Play again survives the Copy pick');
+    assert.equal(d.engine.snapshot().nextMode, 'copy', 'the pick is recorded as the next game mode');
   } finally { d.restore(); }
-  const c = fixture('classic');
+  const c = fixture('sabotage');
   try {
     c.engine.start();
     assert.ok(render('Write', api(c)).includes('press Enter to lock it in'), 'prompt box hints Enter locks in');
@@ -138,13 +139,15 @@ test('App shell fits the viewport height and the page never scrolls', () => {
   assert.ok(!game.includes('min-h-[100dvh]'), 'shell must not grow past the viewport');
   const css = fs.readFileSync(path.join(root, 'app', 'globals.css'), 'utf8');
   assert.ok(/body\s*\{[^}]*overflow:\s*hidden/.test(css), 'body never scrolls');
-  const reveal = fs.readFileSync(path.join(root, 'components', 'ClassicReveal.tsx'), 'utf8');
-  assert.ok(!reveal.includes('window.scrollY'), 'classic reveal no longer scrolls the window');
-  assert.ok(reveal.includes('scrollRef'), 'classic reveal scrolls its own bounded area');
+  assert.ok(!fs.existsSync(path.join(root, 'components', 'ClassicReveal.tsx')), 'the classic chain reveal is gone');
+  assert.ok(!fs.existsSync(path.join(root, 'lib', 'albums.ts')), 'the album machinery is gone');
+  assert.ok(!fs.existsSync(path.join(root, 'lib', 'reveal-sync.ts')), 'the reveal scroll-sync is gone with it');
+  const copySrc = fs.readFileSync(path.join(root, 'components', 'Copy.tsx'), 'utf8');
+  assert.ok(copySrc.includes('Copy this picture') && copySrc.includes('Which copy matches best?'), 'copy mode has its target, vote and reveal screens');
   const modes = require('../../lib/modes.ts');
   assert.ok(Object.values(modes.MIN_PLAYERS_BY_MODE).every((n) => n === 2), 'every mode starts with 2 players');
   const sabTimer = fs.readFileSync(path.join(root, 'components', 'Sabotage.tsx'), 'utf8');
-  assert.ok(sabTimer.includes('voting && <TimerRing'), 'sabotage shows its timer ring only while voting');
+  assert.ok(sabTimer.includes('!r && <TimerRing'), 'sabotage shows its timer ring while discussing and voting, not at the reveal');
   assert.ok(!sabTimer.includes('chunk overflow-hidden p-2'), 'gallery cards never clip their own captions');
   const scoresSrc = fs.readFileSync(path.join(root, 'components', 'Scores.tsx'), 'utf8');
   assert.ok(!scoresSrc.includes('TimerRing'), 'scores is a waiting screen: no timer ring');
@@ -168,8 +171,7 @@ test('App shell fits the viewport height and the page never scrolls', () => {
   const impUi = fs.readFileSync(path.join(root, 'components', 'Impostor.tsx'), 'utf8');
   assert.ok(impUi.includes('Tap a picture to vote.') && !impUi.includes('or a name to vote'), 'pictures are the only vote buttons in impostor too');
   assert.ok(sabUi.includes('No messages yet') && impUi.includes('No messages yet'), 'empty chats show a hint instead of a blank box');
-  const write = fs.readFileSync(path.join(root, 'components', 'Write.tsx'), 'utf8');
-  assert.ok(write.includes('lg:flex-row') && write.includes('overflow-y-auto'), 'describe step puts the picture beside the typing box and never crops the form');
+  assert.ok(copySrc.includes('lg:flex-row') && copySrc.includes('overflow-y-auto'), 'copy write step puts the target beside the typing box and never crops the form');
   const final = fs.readFileSync(path.join(root, 'components', 'Final.tsx'), 'utf8');
   assert.ok(final.includes('lg:flex-row') && final.includes('pt-12'), 'winner screen uses two columns and leaves room for the crowns');
   const scores = fs.readFileSync(path.join(root, 'components', 'Scores.tsx'), 'utf8');
@@ -178,12 +180,11 @@ test('App shell fits the viewport height and the page never scrolls', () => {
   assert.ok(draw.includes('lg:grid-cols-[340px_minmax(0,1fr)]'), 'draw screen puts subject/tools beside a bigger canvas on wide screens');
   const revealSrc = fs.readFileSync(path.join(root, 'components', 'Reveal.tsx'), 'utf8');
   assert.ok(revealSrc.includes('26dvh') && revealSrc.includes('flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto'), 'reveal bounds its middle so the Next button is never cropped');
-  const chainSrc = fs.readFileSync(path.join(root, 'components', 'ClassicReveal.tsx'), 'utf8');
-  assert.ok(chainSrc.includes('lg:grid-cols-[340px_minmax(0,1fr)]'), 'chain reveal puts the album header/nav in a side column on wide screens');
+  assert.ok(homeSrc.includes('auto-rows-max') && !homeSrc.includes('flex-col gap-3 overflow-hidden'), 'home sections are grid items without the min-height-zeroing clip that ate the hint text');
 });
 
 test('Host refresh restores every timed phase, images and secrets without resetting deadlines or scores', async () => {
-  for (const mode of ['classic', 'sabotage', 'draw', 'impostor']) {
+  for (const mode of ['copy', 'sabotage', 'draw', 'impostor']) {
     const f = fixture(mode);
     let current = f.engine;
     const refresh = async () => {
@@ -207,21 +208,20 @@ test('Host refresh restores every timed phase, images and secrets without resett
       await refresh();
       f.ids.slice(1).forEach(id => mode === 'draw' ? current.sketch(id, sketch) : current.prompt(id, `${id} prompt`));
       await f.advance(900);
-      if (mode === 'classic') {
-        assert.equal(current.snapshot().phase, 'write');
-        assert.equal(current.snapshot().round, 2);
+      if (mode === 'copy') {
+        assert.equal(current.snapshot().phase, 'vote');
+        assert.ok(current.snapshot().targetImage, 'the target survives the refresh');
         await refresh();
-        assert.deepEqual(current.snapshot().heldAlbums, current.snapshot().heldAlbums);
-        f.ids.forEach((id) => current.prompt(id, `desc r2 ${id}`));
-        await f.advance(900);
-        f.ids.forEach((id) => current.prompt(id, `desc r3 ${id}`));
-        await f.advance(900);
+        current.vote('p0', 'p1'); current.vote('p1', 'p1'); current.vote('p2', 'p0');
         assert.equal(current.snapshot().phase, 'reveal');
+        assert.equal(current.snapshot().copyResult.winner, 'p1');
+        await refresh();
+        assert.equal(current.snapshot().players.find((pl) => pl.id === 'p1').score, 200, 'refresh does not pay the copy winner twice');
+        current.skip();
+        assert.equal(current.snapshot().phase, 'scores');
         await refresh();
         current.skip();
-        current.skip();
-        current.skip();
-        assert.equal(current.snapshot().phase, 'final');
+        assert.equal(current.snapshot().round, 2);
         continue;
       }
       if (mode === 'impostor' || mode === 'sabotage') {
@@ -399,7 +399,7 @@ test('Realtime hook automatically rejoins player and host tabs after reload, pre
     const inviteCode = host.api.view.state.code;
     const invitedStorage = storage();
     // A new invitation takes priority over an older saved room.
-    invitedStorage.setItem('pp_room', JSON.stringify({ code: 'ZZZZ', name: 'OldName', role: 'host', mode: 'classic' }));
+    invitedStorage.setItem('pp_room', JSON.stringify({ code: 'ZZZZ', name: 'OldName', role: 'host', mode: 'copy' }));
     const invited = tab(invitedStorage, { search: `?join=${inviteCode.toLowerCase()}`, nickname: 'Invitee' }); await tick();
     assert.equal(invited.api.view.state.code, inviteCode); assert.equal(invited.api.view.state.phase, 'lobby');
     assert.equal(host.api.view.state.players.find(p => p.id === invited.api.meId).name, 'Invitee');
@@ -407,12 +407,6 @@ test('Realtime hook automatically rejoins player and host tabs after reload, pre
     assert.equal(fresh.api.view, null); assert.equal(fresh.api.inviteCode, inviteCode); assert.equal(fresh.api.restoring, false);
     await fresh.run(() => fresh.api.joinRoom(inviteCode, 'FirstTimer')); await tick();
     assert.equal(fresh.api.view.state.phase, 'lobby');
-    // Host reveal-view broadcasts sync to all guests; forged guest reveal-view broadcasts are ignored.
-    host.api.sendRevealView({ album: 0, count: 2, seg: 1, segProgress: 0.4, focalFrac: 0.5 }); await tick();
-    assert.deepEqual(invited.api.revealView, { album: 0, count: 2, seg: 1, segProgress: 0.4, focalFrac: 0.5 });
-    assert.deepEqual(fresh.api.revealView, { album: 0, count: 2, seg: 1, segProgress: 0.4, focalFrac: 0.5 });
-    fresh.api.sendRevealView({ album: 2, count: 6, seg: 4, segProgress: 1, focalFrac: 1 }); await tick();
-    assert.deepEqual(invited.api.revealView, { album: 0, count: 2, seg: 1, segProgress: 0.4, focalFrac: 0.5 });
     await fresh.run(() => fresh.api.leave()); await tick();
     assert.equal(fresh.api.view, null); assert.equal(fresh.api.inviteCode, null);
     assert.equal(fresh.location.search, ''); assert.equal(freshStorage.getItem('pp_room'), null);
@@ -445,7 +439,7 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
   new Function('require', 'module', 'exports', source)(id => id === '@/lib/useGame' ? { useGame: () => g } : require(id.startsWith('./') ? `../../components/${id.slice(2)}.tsx` : id), module, module.exports);
   try {
     for (const phase of ['lobby', 'write', 'generating', 'guess', 'reveal', 'scores', 'final', 'discuss', 'vote']) {
-      g.view.state = { ...f.engine.snapshot(), phase, mode: ['discuss', 'vote'].includes(phase) ? 'impostor' : 'classic' };
+      g.view.state = { ...f.engine.snapshot(), phase, mode: ['discuss', 'vote'].includes(phase) ? 'impostor' : 'copy' };
       const html = renderToStaticMarkup(React.createElement(module.exports.default));
       assert.ok(html.includes('Quit to menu'), `${phase} has an exit`);
       assert.ok(html.includes('Leaving closes the room for everyone.'));
@@ -468,85 +462,13 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
   } finally { f.restore(); }
 });
 
-test('ClassicReveal locks non-host interaction, mirrors host step count, and computes jump-free cross-viewport scroll positions', async () => {
-  const { captureRevealScroll, computeGuestScrollY } = require('../../lib/reveal-sync.ts');
-  const ClassicReveal = require('../../components/ClassicReveal.tsx').default;
-  const c = fixture('classic', 3);
+test('The classic chain surface is gone: no albums in the snapshot and no album controls in the API', () => {
+  const f = fixture('copy');
   try {
-    c.engine.start();
-    c.ids.forEach((id) => c.engine.prompt(id, `origin ${id}`));
-    await c.advance(900);
-    c.ids.forEach((id) => c.engine.prompt(id, `desc r2 ${id}`));
-    await c.advance(900);
-    c.ids.forEach((id) => c.engine.prompt(id, `desc r3 ${id}`));
-    await c.advance(900);
-
-    const state = c.engine.snapshot();
-    const baseApi = {
-      view: { state, deadline: 0 },
-      privateRound: null,
-      images: {},
-      mine: [],
-      configured: true,
-      busy: false,
-      error: '',
-      selectAlbum() {},
-      skip() {},
-    };
-
-    // Host sees interactive album buttons and controls.
-    const hostHtml = renderToStaticMarkup(React.createElement(ClassicReveal, {
-      g: { ...baseApi, meId: 'p0', isHost: true, revealView: null },
-    }));
-    assert.ok(hostHtml.includes('<button'), 'host has interactive controls');
-    assert.ok(hostHtml.includes('Scroll down to reveal step 2 of 6'));
-
-    // Guest has zero buttons, pointer-events-none + select-none, and mirrors exact host step count.
-    const guestHtml = renderToStaticMarkup(React.createElement(ClassicReveal, {
-      g: {
-        ...baseApi,
-        meId: 'p1',
-        isHost: false,
-        revealView: { album: 0, count: 3, seg: 2, segProgress: 0.5, focalFrac: 0.5 },
-      },
-    }));
-    assert.ok(!guestHtml.includes('<button'), 'non-host cannot click any buttons in ClassicReveal');
-    assert.ok(guestHtml.includes('pointer-events-none'));
-    assert.ok(guestHtml.includes('select-none'));
-    assert.ok(guestHtml.includes('3 / 6 steps'), 'guest mirrors host revealed step count');
-    assert.ok(guestHtml.includes('Description'), 'step 3 description visible once host scrolled to 3');
-
-    // Identical viewports reproduce exact pixel scrollY.
-    const hostSteps = [
-      { top: 280, bottom: 440 },
-      { top: 460, bottom: 880 },
-      { top: 900, bottom: 1060 },
-    ];
-    for (const y of [0, 120, 340, 520]) {
-      const rv = captureRevealScroll(0, 3, y, 900, 1500, hostSteps, false);
-      const guestY = computeGuestScrollY(rv, 900, 1500, hostSteps, false);
-      assert.ok(Math.abs(guestY - y) < 1e-6, `identical viewport matches scrollY=${y} (got ${guestY})`);
-    }
-
-    // Appending step 4 below does not shift scroll coordinates while scrolling mid-album.
-    const beforeAppend = captureRevealScroll(0, 3, 460, 900, 1500, hostSteps, false);
-    const afterAppend = captureRevealScroll(0, 4, 460, 900, 1980, [...hostSteps, { top: 1080, bottom: 1500 }], false);
-    assert.equal(beforeAppend.seg, afterAppend.seg);
-    assert.ok(Math.abs(beforeAppend.segProgress - afterAppend.segProgress) < 1e-6);
-    assert.ok(Math.abs(beforeAppend.focalFrac - afterAppend.focalFrac) < 1e-6);
-
-    // Different viewport sizes (desktop host -> mobile guest) align top=0, centered card, and bottom=maxScroll.
-    const mobileSteps = [
-      { top: 340, bottom: 510 },
-      { top: 530, bottom: 870 },
-      { top: 890, bottom: 1060 },
-    ];
-    const topRv = captureRevealScroll(0, 3, 0, 900, 1400, hostSteps, true);
-    assert.equal(computeGuestScrollY(topRv, 700, 1300, mobileSteps, true), 0);
-
-    const bottomRv = captureRevealScroll(0, 3, 500, 900, 1400, hostSteps, true);
-    assert.equal(computeGuestScrollY(bottomRv, 700, 1300, mobileSteps, true), 600);
-  } finally {
-    c.restore();
-  }
+    const s = f.engine.snapshot();
+    assert.equal(s.mode, 'copy');
+    assert.ok(!('albums' in s) && !('heldAlbums' in s), 'the snapshot carries no album state');
+    assert.equal(typeof f.engine.selectAlbum, 'undefined', 'the engine has no album selection');
+    assert.ok('copyResult' in s && 'targetImage' in s, 'the snapshot carries the copy state instead');
+  } finally { f.restore(); }
 });
