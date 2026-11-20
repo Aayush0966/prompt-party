@@ -39,56 +39,67 @@ export default function Lobby({ g }: { g: GameApi }) {
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-4 py-4">
+    <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3">
       <header className="flex flex-wrap items-center justify-end gap-2">
         <span className="chunk rounded-full px-4 py-1.5 text-base font-extrabold shadow-chunk-sm">
           {s.players.length} of 8 players
         </span>
       </header>
 
-      <section className="flex flex-col items-center gap-3 text-center">
-        <p className="text-lg font-extrabold">Room code</p>
-        <div className="flex gap-2.5" aria-label={`Room code ${s.code.split('').join(' ')}`}>
-          {s.code.split('').map((ch, i) => (
-            <span
-              key={i}
-              className={`chunk flex h-[72px] w-[56px] animate-pop items-center justify-center font-display text-5xl sm:h-[92px] sm:w-[70px] sm:text-6xl ${TILE_COLORS[i]} ${TILE_ROT[i]}`}
-              style={{ animationDelay: `${i * 90}ms` }}
-            >
-              {ch}
-            </span>
-          ))}
+      {/* Wide screens: use the horizontal space instead of one tall narrow
+          column — room code + mode picker on the left, the seats beside
+          them, so nothing has to squeeze or scroll on a desktop. On small
+          screens it stacks and only the seat grid scrolls internally. */}
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto lg:flex-row lg:gap-8 lg:overflow-visible">
+        <div className="flex shrink-0 flex-col gap-4 lg:w-[380px]">
+          <section className="flex flex-col items-center gap-3 text-center lg:items-start lg:text-left">
+            <p className="text-lg font-extrabold">Room code</p>
+            <div className="flex gap-2.5" aria-label={`Room code ${s.code.split('').join(' ')}`}>
+              {s.code.split('').map((ch, i) => (
+                <span
+                  key={i}
+                  className={`chunk flex h-14 w-12 animate-pop items-center justify-center font-display text-4xl sm:h-[72px] sm:w-14 sm:text-5xl ${TILE_COLORS[i]} ${TILE_ROT[i]}`}
+                  style={{ animationDelay: `${i * 90}ms` }}
+                >
+                  {ch}
+                </span>
+              ))}
+            </div>
+            <Button small tone="white" onClick={copy}>
+              {copied ? 'Link copied' : 'Copy invite link'}
+            </Button>
+          </section>
+
+          <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} hideRules />
         </div>
-        <Button small tone="white" onClick={copy}>
-          {copied ? 'Link copied' : 'Copy invite link'}
-        </Button>
-      </section>
 
-      <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} />
+        <section className="flex flex-col gap-3 lg:min-h-0 lg:flex-1" aria-label="Players">
+          <h2 className="font-display text-2xl">Players</h2>
+          <ul className="grid grid-cols-2 content-start gap-3 sm:grid-cols-4 lg:min-h-0 lg:grid-cols-3 lg:overflow-y-auto xl:grid-cols-4">
+            {Array.from({ length: 8 }, (_, i) => {
+              const p = s.players[i];
+              return p ? (
+                <li key={p.id} className={`chunk flex animate-pop flex-col items-center gap-1 px-2 py-3 ${p.online ? '' : 'opacity-50'}`}>
+                  <Avatar index={p.avatar} size={52} className="animate-wiggle" />
+                  <span className="max-w-full truncate text-lg font-extrabold">{p.name}</span>
+                  <span className="h-6 text-sm font-bold text-ink/70">
+                    {!p.online ? 'Offline' : p.id === s.hostId ? 'Host' : p.id === g.meId ? 'You' : ''}
+                  </span>
+                </li>
+              ) : (
+                <li
+                  key={`empty-${i}`}
+                  className="flex min-h-[104px] items-center justify-center rounded-3xl border-[3px] border-dashed border-ink/40 text-base font-bold text-ink/50"
+                >
+                  Open seat
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      </div>
 
-      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {Array.from({ length: 8 }, (_, i) => {
-          const p = s.players[i];
-          return p ? (
-            <li key={p.id} className={`chunk flex animate-pop flex-col items-center gap-2 px-2 py-4 ${p.online ? '' : 'opacity-50'}`}>
-              <Avatar index={p.avatar} size={68} className="animate-wiggle" />
-              <span className="max-w-full truncate text-lg font-extrabold">{p.name}</span>
-              <span className="h-6 text-sm font-bold text-ink/70">
-                {!p.online ? 'Offline' : p.id === s.hostId ? 'Host' : p.id === g.meId ? 'You' : ''}
-              </span>
-            </li>
-          ) : (
-            <li
-              key={`empty-${i}`}
-              className="flex min-h-[148px] items-center justify-center rounded-3xl border-[3px] border-dashed border-ink/40 text-base font-bold text-ink/50"
-            >
-              Open seat
-            </li>
-          );
-        })}
-      </ul>
-
-      <footer className="mt-auto flex flex-col items-center gap-3 pb-2 text-center">
+      <footer className="flex flex-col items-center gap-3 pb-2 text-center">
 
         {g.isHost ? (
           <Button tone="mint" disabled={!enough} onClick={g.startGame} className="w-full max-w-sm">

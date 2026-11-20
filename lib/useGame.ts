@@ -27,7 +27,6 @@ export interface GameApi {
   requestRoundDetails: () => void;
   setMode: (mode: GameMode) => void;
   submitSketch: (image: string) => void;
-  submitSabotage: (owner: string, twist: string) => void;
   submitVote: (target: string) => void;
   sendChat: (text: string) => void;
   revealView: RevealView | null;
@@ -97,7 +96,6 @@ export function useGame(): GameApi {
   const [closed, setClosed] = useState(false);
   const [restoring, setRestoring] = useState(true);
   const [reconnecting, setReconnecting] = useState(false);
-  const [pendingSabotage, setPendingSabotage] = useState<{ round: number; owner: string; twist: string } | null>(null);
   const [pendingVote, setPendingVote] = useState<{ round: number; target: string } | null>(null);
   const [revealView, setRevealView] = useState<RevealView | null>(null);
   const recoveryStarted = useRef(false);
@@ -196,7 +194,6 @@ export function useGame(): GameApi {
         eng.sketch(m.id, full);
       }
     }
-    else if (m.t === 'sabotage') eng.sabotage(m.id, m.owner, m.twist, m.round);
     else if (m.t === 'chat') eng.chat(m.id, m.text);
     else if (m.t === 'vote') eng.vote(m.id, m.target);
     else if (m.t === 'guess') eng.guess(m.id, m.imgId, m.target, m.at);
@@ -217,7 +214,6 @@ export function useGame(): GameApi {
     bufs.current = {};
     setView(null);
     setPrivateRound(null);
-    setPendingSabotage(null);
     setPendingVote(null);
     setRevealView(null);
     setImages({});
@@ -519,29 +515,12 @@ export function useGame(): GameApi {
   const phase = view?.state.phase;
   const round = view?.state.round;
   const mode = view?.state.mode;
-  const sabotageAccepted = !!view?.state.submitted.includes(meId);
   const voteAccepted = !!view?.state.guessed.includes(meId);
   // Retry pollers are capped: the old ones retried forever with no max
   // attempts, backoff, or channel-health check.
-  const sabotageAttempts = useRef(0);
   const voteAttempts = useRef(0);
   const detailsAttempts = useRef(0);
-  useEffect(() => {
-    if (!pendingSabotage) return;
-    if (phase !== 'sabotage' || pendingSabotage.round !== round || sabotageAccepted) {
-      setPendingSabotage(null);
-      return;
-    }
-    sabotageAttempts.current = 0;
-    const deliver = () => {
-      if (sabotageAttempts.current++ >= 15) { setPendingSabotage(null); return; }
-      sendToHost({ t: 'sabotage', id: idRef.current, ...pendingSabotage });
-    };
-    deliver();
-    const retry = setInterval(deliver, 1000);
-    return () => clearInterval(retry);
-  }, [pendingSabotage, phase, round, sabotageAccepted, sendToHost]);
-  // Votes retry like sabotages: a single dropped vote used to be lost
+  // Votes retry: a single dropped vote used to be lost
   // forever while the button stayed permanently locked.
   useEffect(() => {
     if (!pendingVote) return;
@@ -583,9 +562,8 @@ export function useGame(): GameApi {
   );
 
   useEffect(() => {
-    const needsPrompts = phase === 'sabotage' && !(privateRound?.round === round && privateRound.prompts?.length);
     const needsWord = ['write', 'discuss', 'vote'].includes(phase || '') && ['draw', 'impostor'].includes(mode || '') && !(privateRound?.round === round && privateRound.word);
-    if (!needsPrompts && !needsWord) return;
+    if (!needsWord) return;
     detailsAttempts.current = 0;
     const deliver = () => {
       if (detailsAttempts.current++ >= 10) return;
@@ -666,7 +644,6 @@ export function useGame(): GameApi {
         }
       })();
     },
-    submitSabotage: (owner, twist) => { if (round && phase === 'sabotage') setPendingSabotage({ round, owner, twist }); },
     sendChat: (text) => sendToHost({ t: 'chat', id: idRef.current, text }),
     submitVote: (target) => { if (round && phase === 'vote') setPendingVote({ round, target }); },
     revealView,

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import type { GameApi } from '@/lib/useGame';
 import { cx } from '@/lib/util';
 import ClassicReveal from './ClassicReveal';
-import { Avatar, Button, MiniBoard, TimerRing } from './ui';
+import { Avatar, Button, MiniBoard } from './ui';
 
 export default function Reveal({ g }: { g: GameApi }) {
   if (g.view!.state.mode === 'classic') return <ClassicReveal g={g} />;
@@ -21,7 +21,7 @@ function RoundReveal({ g }: { g: GameApi }) {
   }, [r?.imgId]);
   if (!r) {
     return (
-      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center gap-3 px-4 py-8 text-center">
+      <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col items-center justify-center gap-3 overflow-hidden px-4 py-4 text-center">
         <div className="skeleton h-40 w-40 animate-shimmer rounded-2xl border-[3px] border-ink" aria-hidden />
         <h1 className="font-display text-3xl">The reveal isn’t ready yet…</h1>
         <p className="font-bold">Waiting for the host to show who fooled whom.</p>
@@ -33,16 +33,16 @@ function RoundReveal({ g }: { g: GameApi }) {
   const byId = (id: string) => s.players.find((p) => p.id === id);
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-3 py-3">
+    <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col gap-3 overflow-hidden py-3 lg:max-w-4xl">
       <header className="flex items-center justify-between gap-3 px-4">
         <p className="font-display text-2xl leading-none">
           Picture {s.current + 1} of {s.gallery.length}
         </p>
-        <TimerRing deadline={deadline} duration={s.duration} size={64} />
       </header>
 
       <MiniBoard players={s.players} meId={g.meId} />
 
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
       <div className="grid gap-4 px-4 sm:grid-cols-2 sm:items-start">
         <div className="chunk mx-auto w-[min(100%,36dvh)] -rotate-1 animate-pop p-2 sm:w-full">
           {img && !imgError ? (
@@ -64,7 +64,7 @@ function RoundReveal({ g }: { g: GameApi }) {
           <div className="chunk flex animate-rise items-center gap-3 p-3" style={{ animationDelay: '200ms' }}>
             {owner && <Avatar index={owner.avatar} size={64} className="animate-pop" />}
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold text-ink/70">{s.mode === 'sabotage' ? 'Sabotaged by' : s.mode === 'draw' ? 'Drawn by' : 'Written by'}</p>
+              <p className="text-sm font-bold text-ink/70">{s.mode === 'draw' ? 'Drawn by' : 'Written by'}</p>
               <p className="truncate font-display text-3xl leading-tight">{owner?.name ?? 'Someone'}</p>
             </div>
             {r.ownerPoints > 0 && (
@@ -79,8 +79,7 @@ function RoundReveal({ g }: { g: GameApi }) {
             style={{ animationDelay: '400ms' }}
           >
             &ldquo;{r.prompt}&rdquo;
-            {r.twist && <span className="mt-2 block text-base">Original by {byId(r.originalOwner || '')?.name ?? 'Someone'}. Twist: {r.twist}</span>}
-            {r.sketch && <img src={r.sketch} alt="Original rough sketch" className="mt-3 aspect-square w-full rounded-xl border-[3px] border-ink" />}
+            {r.sketch && <img src={r.sketch} alt="Original rough sketch" className="mx-auto mt-3 aspect-square w-[min(100%,26dvh)] rounded-xl border-[3px] border-ink" />}
           </blockquote>
         </div>
       </div>
@@ -116,15 +115,16 @@ function RoundReveal({ g }: { g: GameApi }) {
           );
         })}
       </ul>
+      </div>
 
       {g.isHost ? (
-        <div className="mt-auto flex justify-center px-4 pb-4 pt-2">
+        <div className="flex justify-center px-4 pb-4 pt-2">
           <Button small tone="white" onClick={g.skip}>
             Next picture
           </Button>
         </div>
       ) : (
-        <p className="mt-auto px-4 pb-4 pt-2 text-center text-base font-extrabold">Waiting for the host…</p>
+        <p className="px-4 pb-4 pt-2 text-center text-base font-extrabold">Waiting for the host…</p>
       )}
     </div>
   );
