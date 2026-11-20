@@ -56,7 +56,7 @@ export default function Home({ g }: { g: GameApi }) {
           <header className="flex items-center gap-3"><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-[3px] border-ink bg-sun text-2xl" aria-hidden>👑</span><div><h2 id="host-title" className="font-display text-3xl">Host a party</h2><p className="text-sm font-bold text-ink/65">You pick the mode. Friends bring the chaos.</p></div></header>
           <ModeSelect value={mode} onChange={setMode} hideRules />
           <Button tone="sun" disabled={!nameOk || g.busy} onClick={create} className="w-full">{g.busy && action === 'host' ? 'Creating your room…' : 'Create a room →'}</Button>
-          {!nameOk && <p className="-mt-3 text-center text-xs font-bold text-ink/65">Enter your nickname above to get started.</p>}
+          {!nameOk && <p className="mt-1 text-center text-xs font-bold text-ink/65">Enter your nickname above to get started.</p>}
         </section>
 
         <aside className="flex min-w-0 flex-col gap-4">
