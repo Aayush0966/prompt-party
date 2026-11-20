@@ -44,11 +44,23 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
   try {
     assert.ok(render('Home', api(f)).includes('Pick your party'));
     assert.ok(render('Lobby', api(f)).includes('Sabotage Party'));
-    f.engine.start(); f.ids.forEach(id => f.engine.prompt(id, 'a dragon'));
-    assert.ok(render('Sabotage', api(f)).includes('Unleash the curse'));
-    await f.advance(27500 + 900);
-    assert.ok(render('Guess', api(f)).includes('Who added the twist?'));
-    f.engine.skip(); assert.ok(render('Reveal', api(f)).includes('Sabotaged by'));
+    f.engine.start();
+    const writeHtml = render('Write', api(f));
+    assert.ok(writeHtml.includes('This round’s theme'), 'sabotage write screen leads with the theme');
+    assert.ok(writeHtml.includes(f.engine.snapshot().challenge), 'the dealt theme is named on the write screen');
+    f.ids.forEach(id => f.engine.prompt(id, 'a dragon'));
+    await f.advance(900);
+    const discussHtml = render('Sabotage', api(f));
+    assert.ok(discussHtml.includes('Spot the sabotaged image'));
+    assert.ok(discussHtml.includes('Party chat'));
+    assert.ok(discussHtml.includes('Theme:'), 'discuss screen repeats the theme');
+    f.engine.skip();
+    assert.ok(render('Sabotage', api(f)).includes('Vote out the sabotage'));
+    f.ids.forEach(id => f.engine.vote(id, 'p0'));
+    const sabRevealHtml = render('Sabotage', api(f));
+    assert.ok(sabRevealHtml.includes('The AI sabotaged'), 'reveal names the sabotaged player');
+    assert.ok(sabRevealHtml.includes('The AI secretly used its own prompt'), 'reveal shows the AI prompt');
+    assert.ok(sabRevealHtml.includes('votes'), 'reveal shows the compact Among Us voter board');
   } finally { f.restore(); }
   const d = fixture('draw');
   try {
@@ -76,6 +88,100 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
   } finally { i.restore(); }
 });
 
+test('Scores and winner screens offer the host a mode change; text boxes hint that Enter submits', async () => {
+  const render = (name, g) => renderToStaticMarkup(React.createElement(require(`../../components/${name}.tsx`).default, { g }));
+  const api = f => ({ view: { state: f.engine.snapshot(), deadline: Date.now() + f.engine.snapshot().endsIn }, privateRound: f.secret('p0'), images: {}, mine: [], meId: 'p0', isHost: true, configured: true, busy: false, error: '', setMode() {}, submitPrompt() {}, sendDraft() {}, submitSketch() {}, submitSabotage() {}, submitGuess() {}, submitVote() {}, sendChat() {}, clearError() {}, skip() {}, playAgain() {} });
+  const d = fixture('draw', 2);
+  try {
+    d.engine.start();
+    d.ids.forEach((id) => d.engine.sketch(id, sketch));
+    await d.advance(900);
+    for (let i = 0; i < 20 && d.engine.snapshot().phase !== 'scores'; i++) d.engine.skip();
+    assert.equal(d.engine.snapshot().phase, 'scores');
+    const hostScores = render('Scores', api(d));
+    assert.ok(hostScores.includes('Switch mode (ends this game)'), 'host sees a mode switch on the scores screen');
+    assert.ok(hostScores.includes('Classic'), 'other modes are offered on the scores screen');
+    const guestScores = render('Scores', { ...api(d), isHost: false });
+    assert.ok(!guestScores.includes('Switch mode'), 'guests do not get the mode switch');
+    await d.advance(1000000);
+    assert.equal(d.engine.snapshot().phase, 'final');
+    const finalHtml = render('Final', api(d));
+    assert.ok(finalHtml.includes('Pick your party'), 'host gets the mode picker on the winner screen');
+    assert.ok(finalHtml.includes('Play again'), 'winner screen still offers Play again');
+    assert.ok(finalHtml.includes('points'), 'scored winner screen shows the winners');
+    // Regression: picking Classic for the next game must not flip the
+    // winner screen into the Classic layout and hide the winners.
+    d.engine.setMode('classic');
+    const classicPickHtml = render('Final', api(d));
+    assert.ok(classicPickHtml.includes('points'), 'picking Classic keeps the winners on screen');
+    assert.ok(!classicPickHtml.includes('What a chain!'), 'picking Classic does not swap in the Classic end screen');
+    assert.ok(classicPickHtml.includes('Play again'), 'Play again survives the Classic pick');
+  } finally { d.restore(); }
+  const c = fixture('classic');
+  try {
+    c.engine.start();
+    assert.ok(render('Write', api(c)).includes('press Enter to lock it in'), 'prompt box hints Enter locks in');
+  } finally { c.restore(); }
+  const home = fs.readFileSync(path.join(__dirname, '..', '..', 'components', 'Home.tsx'), 'utf8');
+  assert.ok(home.includes("e.key === 'Enter'"), 'nickname box submits on Enter');
+  const sab = fs.readFileSync(path.join(__dirname, '..', '..', 'components', 'Sabotage.tsx'), 'utf8');
+  assert.ok(sab.includes('Party chat') && sab.includes('onSubmit'), 'sabotage chat form submits on Enter');
+  const lb = fs.readFileSync(path.join(__dirname, '..', '..', 'components', 'ui.tsx'), 'utf8');
+  assert.ok(lb.includes('shrink-0') && lb.includes('perCol * ROW'), 'leaderboard board cannot be flex-shrunk into the next block');
+});
+
+test('App shell fits the viewport height and the page never scrolls', () => {
+  const root = path.join(__dirname, '..', '..');
+  const game = fs.readFileSync(path.join(root, 'components', 'Game.tsx'), 'utf8');
+  assert.ok(game.includes('h-[100dvh]'), 'shell is exactly the viewport height');
+  assert.ok(game.includes('overflow-hidden'), 'shell clips overflow instead of scrolling');
+  assert.ok(!game.includes('min-h-[100dvh]'), 'shell must not grow past the viewport');
+  const css = fs.readFileSync(path.join(root, 'app', 'globals.css'), 'utf8');
+  assert.ok(/body\s*\{[^}]*overflow:\s*hidden/.test(css), 'body never scrolls');
+  const reveal = fs.readFileSync(path.join(root, 'components', 'ClassicReveal.tsx'), 'utf8');
+  assert.ok(!reveal.includes('window.scrollY'), 'classic reveal no longer scrolls the window');
+  assert.ok(reveal.includes('scrollRef'), 'classic reveal scrolls its own bounded area');
+  const modes = require('../../lib/modes.ts');
+  assert.ok(Object.values(modes.MIN_PLAYERS_BY_MODE).every((n) => n === 2), 'every mode starts with 2 players');
+  const sabTimer = fs.readFileSync(path.join(root, 'components', 'Sabotage.tsx'), 'utf8');
+  assert.ok(sabTimer.includes('voting && <TimerRing'), 'sabotage shows its timer ring only while voting');
+  assert.ok(!sabTimer.includes('chunk overflow-hidden p-2'), 'gallery cards never clip their own captions');
+  const scoresSrc = fs.readFileSync(path.join(root, 'components', 'Scores.tsx'), 'utf8');
+  assert.ok(!scoresSrc.includes('TimerRing'), 'scores is a waiting screen: no timer ring');
+  const drawRevealSrc = fs.readFileSync(path.join(root, 'components', 'Reveal.tsx'), 'utf8');
+  assert.ok(!drawRevealSrc.includes('TimerRing'), 'picture reveal is a waiting screen: no timer ring');
+  const uiSrc = fs.readFileSync(path.join(root, 'components', 'ui.tsx'), 'utf8');
+  assert.ok(uiSrc.includes('galleryColsClass'), 'galleries size their columns by picture count');
+  const sabSrc = fs.readFileSync(path.join(root, 'components', 'Sabotage.tsx'), 'utf8');
+  assert.ok(!sabSrc.includes('secretly recreated by the AI from its own prompt'), 'sabotage carries no description paragraph');
+  assert.ok(sabSrc.includes('speaker?.avatar'), 'sabotage chat shows the speaker avatar');
+  const impSrc = fs.readFileSync(path.join(root, 'components', 'Impostor.tsx'), 'utf8');
+  assert.ok(impSrc.includes('speaker?.avatar') && impSrc.includes('Your word:'), 'impostor chat shows avatars and keeps the word chip');
+  const homeSrc = fs.readFileSync(path.join(root, 'components', 'Home.tsx'), 'utf8');
+  assert.ok(homeSrc.includes('m-auto') && homeSrc.includes('shrink-0') && homeSrc.includes('hideRules'), 'home centres safely: content can never shrink-wrap and paint over the caption');
+  const lobby = fs.readFileSync(path.join(root, 'components', 'Lobby.tsx'), 'utf8');
+  assert.ok(lobby.includes('max-w-6xl') && lobby.includes('lg:flex-row'), 'lobby uses the wide screen: code/mode beside the seats');
+  const sabUi = fs.readFileSync(path.join(root, 'components', 'Sabotage.tsx'), 'utf8');
+  assert.ok(sabUi.includes('xl:flex-row'), 'discussion screens put the chat beside the pictures on wide screens');
+  assert.ok(sabUi.includes('xl:w-[380px]') && sabUi.includes('xl:w-[400px]'), 'chat and reveal columns are wide enough for their placeholders and text');
+  assert.ok(sabUi.includes('Tap a picture to vote.') && !sabUi.includes('or a name to vote'), 'pictures are the only vote buttons in sabotage (no duplicate name buttons)');
+  const impUi = fs.readFileSync(path.join(root, 'components', 'Impostor.tsx'), 'utf8');
+  assert.ok(impUi.includes('Tap a picture to vote.') && !impUi.includes('or a name to vote'), 'pictures are the only vote buttons in impostor too');
+  assert.ok(sabUi.includes('No messages yet') && impUi.includes('No messages yet'), 'empty chats show a hint instead of a blank box');
+  const write = fs.readFileSync(path.join(root, 'components', 'Write.tsx'), 'utf8');
+  assert.ok(write.includes('lg:flex-row') && write.includes('overflow-y-auto'), 'describe step puts the picture beside the typing box and never crops the form');
+  const final = fs.readFileSync(path.join(root, 'components', 'Final.tsx'), 'utf8');
+  assert.ok(final.includes('lg:flex-row') && final.includes('pt-12'), 'winner screen uses two columns and leaves room for the crowns');
+  const scores = fs.readFileSync(path.join(root, 'components', 'Scores.tsx'), 'utf8');
+  assert.ok(scores.includes('max-w-xl') && scores.includes('justify-center') && scores.includes('overflow-y-auto'), 'scores screen keeps the board centred with a height-bounded board area');
+  const draw = fs.readFileSync(path.join(root, 'components', 'Draw.tsx'), 'utf8');
+  assert.ok(draw.includes('lg:grid-cols-[340px_minmax(0,1fr)]'), 'draw screen puts subject/tools beside a bigger canvas on wide screens');
+  const revealSrc = fs.readFileSync(path.join(root, 'components', 'Reveal.tsx'), 'utf8');
+  assert.ok(revealSrc.includes('26dvh') && revealSrc.includes('flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto'), 'reveal bounds its middle so the Next button is never cropped');
+  const chainSrc = fs.readFileSync(path.join(root, 'components', 'ClassicReveal.tsx'), 'utf8');
+  assert.ok(chainSrc.includes('lg:grid-cols-[340px_minmax(0,1fr)]'), 'chain reveal puts the album header/nav in a side column on wide screens');
+});
+
 test('Host refresh restores every timed phase, images and secrets without resetting deadlines or scores', async () => {
   for (const mode of ['classic', 'sabotage', 'draw', 'impostor']) {
     const f = fixture(mode);
@@ -100,11 +206,6 @@ test('Host refresh restores every timed phase, images and secrets without resett
       if (mode === 'draw') current.sketch('p0', sketch); else current.prompt('p0', 'first prompt');
       await refresh();
       f.ids.slice(1).forEach(id => mode === 'draw' ? current.sketch(id, sketch) : current.prompt(id, `${id} prompt`));
-      if (mode === 'sabotage') {
-        current.sabotage('p0', 'p1', 'on fire');
-        await refresh();
-        current.sabotage('p1', 'p2', 'made of cheese'); current.sabotage('p2', 'p0', 'underwater');
-      }
       await f.advance(900);
       if (mode === 'classic') {
         assert.equal(current.snapshot().phase, 'write');
@@ -123,7 +224,7 @@ test('Host refresh restores every timed phase, images and secrets without resett
         assert.equal(current.snapshot().phase, 'final');
         continue;
       }
-      if (mode === 'impostor') {
+      if (mode === 'impostor' || mode === 'sabotage') {
         await refresh(); current.skip(); current.vote('p0', 'p1'); await refresh(); current.skip();
       } else {
         const s = current.snapshot(), image = s.gallery[s.current], owner = f.owner(image);
@@ -154,17 +255,24 @@ test('Refresh during generation restarts interrupted work and finishes the galle
   } finally { restored?.destroy(); f.restore(); }
 });
 
-test('Missing sabotage prompt packets can be requested again without exposing another player’s data', () => {
+test('Sabotage keeps the AI pick secret: no private packets and nothing leaks into the snapshot', async () => {
   const f = fixture('sabotage');
   try {
-    f.engine.start(); f.ids.forEach(id => f.engine.prompt(id, 'secret prompt'));
+    f.engine.start(); f.ids.forEach(id => f.engine.prompt(id, `${id} dragon`));
+    await f.advance(900);
+    assert.equal(f.engine.snapshot().phase, 'discuss');
+    // This mode has no private round data at all: nothing to request.
     f.messages.length = 0;
-    f.engine.requestPrivate('outsider', 1); f.engine.requestPrivate('p0', 999);
-    assert.equal(f.messages.length, 0);
-    f.engine.requestPrivate('p0', 1);
-    assert.equal(f.messages.length, 1); assert.equal(f.messages[0].to, 'p0');
-    assert.equal(f.messages[0].data.prompts.length, 2);
-    assert.ok(f.messages[0].data.prompts.every(p => p.owner !== 'p0'));
+    f.engine.requestPrivate('outsider', 1); f.engine.requestPrivate('p0', 999); f.engine.requestPrivate('p0', 1);
+    assert.ok(!f.messages.some(m => m.t === 'private'), 'sabotage sends no private packets');
+    assert.equal(f.secret('p0'), undefined);
+    const odd = f.requests.filter(r => !f.ids.some(id => r.prompt === `${id} dragon`));
+    assert.equal(odd.length, 1);
+    const twist = odd[0].prompt.split(', ').pop();
+    assert.ok(!JSON.stringify(f.engine.snapshot()).includes(twist), 'the AI alteration stays hidden while discussing');
+    f.engine.skip();
+    assert.equal(f.engine.snapshot().sabotageResult, null);
+    assert.ok(!JSON.stringify(f.engine.snapshot()).includes(twist), 'the AI alteration stays hidden while voting');
   } finally { f.restore(); }
 });
 
@@ -188,43 +296,28 @@ test('Saved room metadata and host checkpoints survive reload and are cleared on
   } finally { global.sessionStorage = oldStorage; }
 });
 
-test('Sabotage controls unlock after a twist click, submit the default target and support custom twists', () => {
-  // Keep event handlers in the JSX tree and supply only the draft hook state.
-  const values = new Map();
-  const source = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../../components/Sabotage.tsx'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  const module = { exports: {} };
-  new Function('require', 'module', 'exports', source)(id => id === '@/lib/useRoomDraft' ? { useRoomDraft: key => [values.get(key) || '', value => values.set(key, value)], gameEpoch: () => '1', bumpGameEpoch: () => '2', clearDraftsForRoom: () => {} } : require(id === './ui' ? '../../components/ui.tsx' : id), module, module.exports);
-  const Sabotage = module.exports.default;
+test('Sabotage reveal board shows voter icons under the player they voted for', async () => {
+  const render = (name, g) => renderToStaticMarkup(React.createElement(require(`../../components/${name}.tsx`).default, { g }));
+  const api = f => ({ view: { state: f.engine.snapshot(), deadline: Date.now() + f.engine.snapshot().endsIn }, privateRound: f.secret('p0'), images: {}, mine: [], meId: 'p0', isHost: true, configured: true, busy: false, error: '', setMode() {}, submitPrompt() {}, sendDraft() {}, submitSketch() {}, submitGuess() {}, submitVote() {}, sendChat() {}, clearError() {}, skip() {} });
   const f = fixture('sabotage');
-  const submissions = [];
-  const find = (node, predicate) => {
-    if (!node || typeof node !== 'object') return null;
-    if (predicate(node)) return node;
-    const children = React.Children.toArray(node.props?.children);
-    for (const child of children) { const found = find(child, predicate); if (found) return found; }
-    return null;
-  };
   try {
-    f.engine.start(); f.ids.forEach(id => f.engine.prompt(id, 'a dragon'));
-    const g = { view: { state: f.engine.snapshot(), deadline: Date.now() + 25000 }, privateRound: f.secret('p0'), meId: 'p0', submitSabotage: (owner, twist) => submissions.push({ owner, twist }), requestRoundDetails() {} };
-    let tree = Sabotage({ g });
-    const submit = node => node.props?.children === 'Unleash the curse';
-    assert.equal(find(tree, submit).props.disabled, true);
-    const chip = find(tree, node => node.type === 'button' && React.Children.toArray(node.props.children).join('') === '+ on fire');
-    assert.ok(chip); assert.ok(!chip.props.disabled); chip.props.onClick();
-    tree = Sabotage({ g }); assert.equal(find(tree, submit).props.disabled, false);
-    find(tree, submit).props.onClick();
-    assert.deepEqual(submissions[0], { owner: 'p1', twist: 'on fire' });
-    find(tree, node => node.props?.id === 'twist').props.onChange({ target: { value: 'made of popcorn' } });
-    tree = Sabotage({ g }); find(tree, submit).props.onClick();
-    assert.equal(submissions[1].twist, 'made of popcorn');
-    g.view.state = { ...g.view.state, submitted: ['p0'] };
-    tree = Sabotage({ g }); assert.ok(!find(tree, submit));
-    assert.ok(find(tree, node => node.props?.children === 'Sabotage locked in!'));
+    f.engine.start(); f.ids.forEach(id => f.engine.prompt(id, `${id} dragon`));
+    await f.advance(900);
+    assert.equal(f.engine.snapshot().phase, 'discuss');
+    f.engine.skip();
+    // Among Us-style: p1 collects two votes (including a self-vote), p0 one.
+    f.engine.vote('p0', 'p1'); f.engine.vote('p1', 'p1'); f.engine.vote('p2', 'p0');
+    assert.equal(f.engine.snapshot().phase, 'reveal');
+    const html = render('Sabotage', api(f));
+    assert.ok(html.includes('title="'), 'voter icons are shown per player, names on the avatar stack');
+    assert.ok(html.includes('2 votes'), 'the player with two votes shows the count');
+    assert.ok(html.includes('1 vote'), 'the player with one vote shows the count');
+    assert.ok(html.includes('sabotaged'), 'the sabotaged player is marked on the board');
+    assert.ok(html.includes('The AI secretly used its own prompt'), 'the AI prompt is revealed');
   } finally { f.restore(); }
 });
 
-test('Realtime hook automatically rejoins player and host tabs after reload, preserving sabotage', async () => {
+test('Realtime hook automatically rejoins player and host tabs after reload, preserving the sabotage round', async () => {
   const oldWindow = global.window, oldStorage = global.sessionStorage;
   const network = new Set();
   const storage = () => Object.create({ getItem(k) { return this[k] ?? null; }, setItem(k,v) { this[k] = String(v); }, removeItem(k) { delete this[k]; } });
@@ -280,23 +373,24 @@ test('Realtime hook automatically rejoins player and host tabs after reload, pre
     await host.run(() => host.api.createRoom('Host', 'sabotage')); await tick();
     const code = host.api.view.state.code, hostId = host.api.meId;
     await player.run(() => player.api.joinRoom(code, 'Friend')); await tick();
-    // Sabotage needs three players (B7), so a third tab joins before start.
+    // Three tabs join before start (two would already be enough to start).
     await third.run(() => third.api.joinRoom(code, 'Third')); await tick();
     const playerId = player.api.meId;
     host.api.startGame(); await tick(); host.api.submitPrompt('dragon mansion'); player.api.submitPrompt('moon cafe'); third.api.submitPrompt('red boat'); await tick();
-    assert.equal(host.api.view.state.phase, 'sabotage');
-    host.api.submitSabotage(playerId, 'on fire'); await tick();
+    // All prompts are in, so the round moves straight to generation (the
+    // harness has no GPU behind /api/generate, so it stays there) with
+    // every submission locked in — that is the state a reload must keep.
+    assert.equal(host.api.view.state.phase, 'generating');
     assert.ok(host.api.view.state.submitted.includes(hostId));
     host.dispose(); await tick(); assert.equal(player.api.reconnecting, true);
     host = tab(hostStorage); await tick();
     assert.equal(host.api.restoring, false); assert.equal(host.api.view.state.code, code);
-    assert.equal(host.api.view.state.phase, 'sabotage'); assert.ok(host.api.view.state.submitted.includes(hostId));
+    assert.equal(host.api.view.state.phase, 'generating'); assert.ok(host.api.view.state.submitted.includes(hostId));
     assert.equal(player.api.closed, false); assert.equal(player.api.reconnecting, false);
-    assert.equal(host.api.privateRound.prompts[0].owner, playerId);
     player.dispose(); player = tab(playerStorage); await tick();
     assert.equal(player.api.restoring, false); assert.equal(player.api.meId, playerId);
-    assert.equal(player.api.view.state.code, code); assert.equal(player.api.view.state.phase, 'sabotage');
-    assert.equal(player.api.privateRound.prompts[0].prompt, 'dragon mansion');
+    assert.equal(player.api.view.state.code, code); assert.equal(player.api.view.state.phase, 'generating');
+    assert.equal(player.api.privateRound, null, 'sabotage deals no private round data');
     assert.equal(host.api.view.state.players.length, 3);
     await host.api.leave(); await tick();
     assert.equal(player.api.closed, true); assert.equal(hostStorage.getItem('pp_room'), null);
@@ -350,7 +444,7 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
   const module = { exports: {} };
   new Function('require', 'module', 'exports', source)(id => id === '@/lib/useGame' ? { useGame: () => g } : require(id.startsWith('./') ? `../../components/${id.slice(2)}.tsx` : id), module, module.exports);
   try {
-    for (const phase of ['lobby', 'write', 'sabotage', 'generating', 'guess', 'reveal', 'scores', 'final', 'discuss', 'vote']) {
+    for (const phase of ['lobby', 'write', 'generating', 'guess', 'reveal', 'scores', 'final', 'discuss', 'vote']) {
       g.view.state = { ...f.engine.snapshot(), phase, mode: ['discuss', 'vote'].includes(phase) ? 'impostor' : 'classic' };
       const html = renderToStaticMarkup(React.createElement(module.exports.default));
       assert.ok(html.includes('Quit to menu'), `${phase} has an exit`);

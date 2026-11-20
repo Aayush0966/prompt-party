@@ -36,3 +36,32 @@ export const CHALLENGES = [
 export function pickChallenges(n: number) {
   return shuffle(CHALLENGES).slice(0, n);
 }
+
+// Sabotage rounds are themed instead of challenged: one broad theme per
+// round, and players may prompt anything related to it.
+export const SABOTAGE_THEMES = [
+  'Cartoon',
+  'Under the sea',
+  'Outer space',
+  'Food world',
+  'Superheroes',
+  'Animals with jobs',
+  'Magic and wizards',
+  'Robots and machines',
+  'Pirates and treasure',
+  'Dinosaurs',
+  'Fairy tales',
+  'Sports day',
+  'Rock and roll',
+  'Winter wonderland',
+  'Jungle adventure',
+  'Haunted and spooky',
+  'Candy land',
+  'Time travel',
+  'Video games',
+  'At the movies',
+];
+
+export function pickSabotageThemes(n: number) {
+  return shuffle(SABOTAGE_THEMES).slice(0, n);
+}
