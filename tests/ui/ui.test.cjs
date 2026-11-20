@@ -87,6 +87,16 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
     i.engine.skip(); assert.ok(render('Impostor', api(i)).includes('Vote out the impostor'));
     i.engine.skip(); assert.ok(render('Impostor', api(i)).includes('was the impostor'));
   } finally { i.restore(); }
+  // Six players: the room hunts two impostors, the write screen says so,
+  // and the reveal names both.
+  const six = fixture('impostor', 6);
+  try {
+    six.engine.start(); assert.ok(render('Write', api(six)).includes('Two players have a different word'));
+    six.ids.forEach(id => six.engine.prompt(id, 'secret picture')); await six.advance(900);
+    assert.ok(render('Impostor', api(six)).includes('Party chat'));
+    six.engine.skip(); assert.ok(render('Impostor', api(six)).includes('Vote out the impostors'));
+    six.engine.skip(); assert.ok(render('Impostor', api(six)).includes('were the impostors'));
+  } finally { six.restore(); }
 });
 
 test('Scores and winner screens offer the host a mode change; text boxes hint that Enter submits', async () => {
