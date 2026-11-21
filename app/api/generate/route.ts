@@ -1,13 +1,20 @@
 import { NextResponse } from 'next/server';
+import { workerImageResult } from '@/lib/gpu';
 
 export const runtime = 'nodejs';
-export const maxDuration = 60;
+export const maxDuration = 300;
 
+// DEPLOY_ENV picks the image provider. 'local' uses the friend GPU through
+// the relay only; anything else (production, or unset) uses Cloudflare
+// Workers AI only. There is deliberately no fallback chain: local play never
+// spends Cloudflare neurons, and production never depends on a friend's GPU
+// being online.
 const MODEL = '@cf/black-forest-labs/flux-1-schnell';
 
 // B2: per-IP sliding-window rate limit, in-memory per instance.
 // A round generates up to 8 images near-simultaneously, so the window
 // allows bursts: 20 requests per IP per 60 seconds.
+// Cloudflare branch only: local GPU play has no artificial rate limit.
 const RATE_LIMIT_MAX = 20;
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const MAX_BODY_BYTES = 120_000;
@@ -49,11 +56,35 @@ export function __resetRateLimits(): void {
   rateLimitHits.clear();
 }
 
-// No fallbacks: Workers AI is the only image provider. When it fails, the
-// route answers with an error and the client shows an honest message instead
-// of a fake picture. The daily free allocation of 10,000 neurons running out
-// surfaces as HTTP 429, error 4006.
 export async function POST(req: Request) {
+  let prompt = '';
+  let sketch = '';
+  try {
+    const body = await req.json();
+    prompt = String(body?.prompt ?? '').trim();
+    if (body?.sketch !== undefined) {
+      if (typeof body.sketch !== 'string' || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(body.sketch)) {
+        return NextResponse.json({ error: 'Invalid sketch.', message: 'Invalid sketch image format.' }, { status: 400 });
+      }
+      sketch = body.sketch;
+    }
+  } catch {
+    // handled below
+  }
+  if (!prompt) {
+    return NextResponse.json({ error: 'A prompt is required.', message: 'A prompt is required.' }, { status: 400 });
+  }
+
+  // Local play: the friend GPU through the relay, and nothing else.
+  if (process.env.DEPLOY_ENV === 'local') {
+    const result = await workerImageResult(prompt, sketch || undefined);
+    if (result.ok === true) {
+      return NextResponse.json({ image: result.image, demo: false, provider: 'gpu' });
+    }
+    return NextResponse.json({ error: result.error, message: result.message }, { status: result.status });
+  }
+
+  // Production: Cloudflare Workers AI only, with the usual guards.
   const retryAfter = checkRateLimit(getClientIp(req));
   if (retryAfter !== null) {
     return NextResponse.json(
@@ -67,22 +98,12 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Request body too large.' }, { status: 413 });
   }
 
-  let prompt = '';
-  let sketch = '';
-  try {
-    const body = await req.json();
-    prompt = String(body?.prompt ?? '').trim();
-    if (prompt.length > MAX_PROMPT_CHARS) {
-      return NextResponse.json({ error: 'Prompt must be 300 characters or fewer.' }, { status: 400 });
-    }
-    if (body?.sketch !== undefined) {
-      if (typeof body.sketch !== 'string' || body.sketch.length > 90000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(body.sketch)) return NextResponse.json({ error: 'Invalid sketch.' }, { status: 400 });
-      sketch = body.sketch;
-    }
-  } catch {
-    // handled below
+  if (prompt.length > MAX_PROMPT_CHARS) {
+    return NextResponse.json({ error: 'Prompt must be 300 characters or fewer.' }, { status: 400 });
   }
-  if (!prompt) return NextResponse.json({ error: 'A prompt is required.' }, { status: 400 });
+  if (sketch && sketch.length > 90000) {
+    return NextResponse.json({ error: 'Invalid sketch.' }, { status: 400 });
+  }
 
   const account = process.env.CLOUDFLARE_ACCOUNT_ID;
   const token = process.env.CLOUDFLARE_API_TOKEN;
@@ -90,6 +111,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'ai-unavailable' }, { status: 503 });
   }
 
+  // No fallbacks: Workers AI is the only image provider. When it fails, the
+  // route answers with an error and the client shows an honest message instead
+  // of a fake picture. The daily free allocation of 10,000 neurons running out
+  // surfaces as HTTP 429, error 4006.
   try {
     let body: string | FormData = JSON.stringify({ prompt, steps: 4 });
     if (sketch) {

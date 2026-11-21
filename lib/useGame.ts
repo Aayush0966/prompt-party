@@ -333,6 +333,9 @@ export function useGame(): GameApi {
             send,
             onState: (s) => {
               applyState(s);
+              // Lobby and between-rounds are the moments to top up the
+              // AI-invented word queues for the coming rounds.
+              if (s.phase === 'lobby' || s.phase === 'scores' || s.phase === 'final') engineRef.current?.refillWords();
               ch.send({ type: 'broadcast', event: 'msg', payload: { t: 'state', state: s } });
             },
             onImage: (imgId, data) => setImages((prev) => ({ ...prev, [imgId]: data })),
@@ -356,6 +359,7 @@ export function useGame(): GameApi {
               });
             },
           }, recovery?.checkpoint);
+          engineRef.current.refillWords();
           saveRoomSession({ code, name, role: 'host', mode });
           await ch.track({ id, name, host: true });
           if (recovery) engineRef.current.resume();
@@ -587,7 +591,10 @@ export function useGame(): GameApi {
     restoring,
     reconnecting,
     requestRoundDetails,
-    setMode: (mode) => engineRef.current?.setMode(mode),
+    setMode: (mode) => {
+      engineRef.current?.setMode(mode);
+      engineRef.current?.refillWords();
+    },
     submitSketch: (image) => {
       // Sketches used to go out as one unchunked broadcast with no size
       // check: anything over the payload limit was silently dropped and the

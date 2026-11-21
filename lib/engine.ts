@@ -1,6 +1,6 @@
 import type { GameMode, GameState, GenFailureKind, Phase, Player, PrivateRound, RevealData, RevealGuess } from './types';
 import { DRAW_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECTS, TWISTS, WORD_PAIRS, clearSubjectImagePrompt, similarSubjects } from './modes';
-import { pickChallenges, pickCopyTargets, pickSabotageThemes } from './challenges';
+import { COPY_TARGETS, SABOTAGE_THEMES } from './challenges';
 import { shrinkImage } from './image';
 import { shuffle, sleep, uid } from './util';
 
@@ -16,9 +16,7 @@ export const SCORES_MS = 9000;
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
 export const DISCUSS_MS = 30000;
-export const VOTE_MS = 20000;
 export const SABOTAGE_REVEAL_MS = 12000;
-export const COPY_VOTE_MS = 25000;
 export const COPY_REVEAL_MS = 15000;
 
 const SAVED_FIELDS = [
@@ -95,6 +93,19 @@ export class HostEngine {
   private nextMode: GameMode | null = null;
   private gameId = uid();
   private wordPairs: string[][] = [];
+  // AI-invented content queues (see refillWords). Picks consume these
+  // first; the built-in banks are only the fallback when no AI content
+  // has arrived, so games stop cycling the same words every time.
+  private aiThemes: string[] = [];
+  private aiTargets: string[] = [];
+  private aiPairs: string[][] = [];
+  private aiSubjects: { s: string; like: string[] }[] = [];
+  private aiSimilar = new Map<string, string[]>();
+  private usedThemes = new Set<string>();
+  private usedTargets = new Set<string>();
+  private usedPairWords = new Set<string>();
+  private usedSubjects = new Set<string>();
+  private wordsBusy = false;
   private discussion: GameState['discussion'] = [];
   private lastChat: Record<string, number> = {};
   private secrets: Record<string, PrivateRound> = {};
@@ -208,7 +219,6 @@ export class HostEngine {
       guess: () => this.toReveal(),
       reveal: () => this.afterReveal(),
       discuss: () => this.startVote(),
-      vote: () => this.resolveVote(),
       scores: () => this.afterScores(),
     };
     const advance = next[this.phase];
@@ -456,9 +466,12 @@ export class HostEngine {
     if (this.phase === 'final') this.reset();
     if (this.phase !== 'lobby') return false;
     if (this.players.filter((p) => p.online).length < this.minPlayers()) return false;
-    this.challenges = this.mode === 'sabotage' ? pickSabotageThemes(ROUNDS) : pickChallenges(ROUNDS);
-    this.copyTargets = this.mode === 'copy' ? pickCopyTargets(ROUNDS) : [];
-    this.wordPairs = shuffle(WORD_PAIRS).map((pair) => shuffle(pair));
+    // Round content is picked lazily in nextRound (AI queues first,
+    // banks as fallback), so a refill landing during round 1 already
+    // freshens round 2.
+    this.challenges = [];
+    this.copyTargets = [];
+    this.wordPairs = [];
     this.drafts = {};
     this.round = 0;
     this.players.forEach((p) => (p.score = 0));
@@ -610,12 +623,14 @@ export class HostEngine {
     this.participants = online;
     this.roundStartScores = Object.fromEntries(this.players.map((p) => [p.id, p.score]));
 
+    if (this.mode === 'sabotage') this.challenges[this.round - 1] = this.takeTheme();
+
     if (this.mode === 'copy') {
       // Copy the Picture starts by generating the round's target
       // picture: everyone studies it while they write, so it has to
       // exist before the write phase opens. The prompt that made it
       // stays a host-side secret until the reveal.
-      this.targetPrompt = this.copyTargets[this.round - 1] ?? '';
+      this.targetPrompt = this.takeTarget();
       this.targetPending = true;
       this.phase = 'generating';
       this.genTotal = 1;
@@ -633,14 +648,14 @@ export class HostEngine {
       // so they can play together instead of voting each other out.
       const count = this.participants.length >= 6 ? 2 : 1;
       this.impostors = shuffle(this.participants).slice(0, count);
-      this.words = this.wordPairs[this.round - 1] || shuffle(WORD_PAIRS)[0];
+      this.words = this.takePair();
       this.participants.forEach((id) => {
         const isImp = this.impostors.includes(id);
         const partner = isImp ? this.impostors.find((p) => p !== id) : undefined;
         this.secrets[id] = { round: this.round, word: this.words[isImp ? 1 : 0], ...(partner ? { partner } : {}) };
       });
     } else if (this.mode === 'draw') {
-      const subjects = shuffle(SUBJECTS);
+      const subjects = this.takeSubjects(this.participants.length);
       this.participants.forEach((id, i) => (this.secrets[id] = { round: this.round, word: subjects[i] }));
     }
 
@@ -727,6 +742,134 @@ export class HostEngine {
     this.emit();
     this.checkProgress();
     return true;
+  }
+
+  // Asks the game server for AI-invented round content for the current
+  // mode (themes / targets / pairs / subjects) and queues it. Called by
+  // the client hook in the lobby and between rounds; safe to call any
+  // time — it no-ops while a fetch is in flight or the queue is full,
+  // and any failure simply leaves the built-in banks in charge.
+  refillWords() {
+    if (this.wordsBusy || this.destroyed) return;
+    const kind = this.mode === 'sabotage' ? 'themes' : this.mode === 'copy' ? 'targets' : this.mode === 'impostor' ? 'pairs' : 'subjects';
+    const have =
+      kind === 'themes' ? this.aiThemes.length : kind === 'targets' ? this.aiTargets.length : kind === 'pairs' ? this.aiPairs.length : this.aiSubjects.length;
+    const want = kind === 'subjects' ? 24 : 6;
+    if (have >= want) return;
+    this.wordsBusy = true;
+    const used = kind === 'themes' ? this.usedThemes : kind === 'targets' ? this.usedTargets : kind === 'pairs' ? this.usedPairWords : this.usedSubjects;
+    const queued =
+      kind === 'themes'
+        ? this.aiThemes
+        : kind === 'targets'
+          ? this.aiTargets
+          : kind === 'pairs'
+            ? this.aiPairs.flat()
+            : this.aiSubjects.map((x) => x.s);
+    const avoid = [...used, ...queued.map((v) => v.toLowerCase())].slice(-48);
+    void (async () => {
+      try {
+        const res = await fetch('/api/words', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind, count: want, avoid }),
+        });
+        const json = await res.json().catch(() => null);
+        if (!Array.isArray(json?.items)) return;
+        if (kind === 'themes') {
+          for (const it of json.items) if (typeof it === 'string' && it.trim()) this.aiThemes.push(it.trim());
+        } else if (kind === 'targets') {
+          for (const it of json.items) if (typeof it === 'string' && it.trim()) this.aiTargets.push(it.trim());
+        } else if (kind === 'pairs') {
+          for (const it of json.items) {
+            if (Array.isArray(it) && it.length === 2 && typeof it[0] === 'string' && typeof it[1] === 'string') {
+              this.aiPairs.push([it[0], it[1]]);
+            }
+          }
+        } else {
+          for (const it of json.items) {
+            const like = (it as { like?: unknown })?.like;
+            if (typeof (it as { s?: unknown })?.s === 'string' && Array.isArray(like) && like.every((l) => typeof l === 'string')) {
+              this.aiSubjects.push({ s: (it as { s: string }).s, like: like as string[] });
+            }
+          }
+        }
+      } catch {
+        // No AI words this time — the banks cover the game.
+      } finally {
+        this.wordsBusy = false;
+      }
+    })();
+  }
+
+  private bankPick(bank: string[], used: Set<string>): string {
+    let pool = bank.filter((v) => !used.has(v.toLowerCase()));
+    if (!pool.length) {
+      used.clear();
+      pool = bank;
+    }
+    const value = pool[Math.floor(Math.random() * pool.length)];
+    used.add(value.toLowerCase());
+    return value;
+  }
+
+  private takeTheme(): string {
+    const value = this.aiThemes.shift();
+    if (value) {
+      this.usedThemes.add(value.toLowerCase());
+      return value;
+    }
+    return this.bankPick(SABOTAGE_THEMES, this.usedThemes);
+  }
+
+  private takeTarget(): string {
+    const value = this.aiTargets.shift();
+    if (value) {
+      this.usedTargets.add(value.toLowerCase());
+      return value;
+    }
+    return this.bankPick(COPY_TARGETS, this.usedTargets);
+  }
+
+  private takePair(): string[] {
+    const pair = this.aiPairs.shift();
+    if (pair) {
+      pair.forEach((w) => this.usedPairWords.add(w.toLowerCase()));
+      return shuffle(pair);
+    }
+    let pool = WORD_PAIRS.filter((p) => !p.some((w) => this.usedPairWords.has(w.toLowerCase())));
+    if (!pool.length) {
+      this.usedPairWords.clear();
+      pool = WORD_PAIRS;
+    }
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    picked.forEach((w) => this.usedPairWords.add(w.toLowerCase()));
+    return shuffle(picked);
+  }
+
+  private takeSubjects(n: number): string[] {
+    const out: string[] = [];
+    while (out.length < n && this.aiSubjects.length) {
+      const item = this.aiSubjects.shift()!;
+      this.aiSimilar.set(item.s, item.like);
+      this.usedSubjects.add(item.s.toLowerCase());
+      out.push(item.s);
+    }
+    if (out.length < n) {
+      const rest = shuffle(SUBJECTS.filter((s) => !this.usedSubjects.has(s.toLowerCase()) && !out.includes(s)));
+      for (const s of rest) {
+        if (out.length >= n) break;
+        this.usedSubjects.add(s.toLowerCase());
+        out.push(s);
+      }
+      if (out.length < n) {
+        for (const s of shuffle(SUBJECTS)) {
+          if (out.length >= n) break;
+          if (!out.includes(s)) out.push(s);
+        }
+      }
+    }
+    return out;
   }
 
   private checkProgress() {
@@ -973,9 +1116,11 @@ export class HostEngine {
       // target, makers hidden behind the pictures until the reveal.
       this.phase = 'vote';
       this.guesses = {};
-      this.duration = COPY_VOTE_MS;
-      this.endsAt = Date.now() + this.duration;
-      this.setTimer(this.duration, () => this.resolveVote());
+      // No vote timer: the phase ends when every online player has
+      // voted (checkProgress), or when the host skips it.
+      this.duration = 0;
+      this.endsAt = 0;
+      this.clearTimer();
       this.emit();
     } else this.startGuess(0);
   }
@@ -984,7 +1129,9 @@ export class HostEngine {
     this.phase = 'guess';
     this.revealTimerArmed = false;
     this.current = i;
-    this.choices = this.mode === 'draw' ? shuffle([this.gallery[i].subject!, ...similarSubjects(this.gallery[i].subject!, 3)]) : [];
+    const subject = this.gallery[i].subject!;
+    const aiLike = this.aiSimilar.get(subject);
+    this.choices = this.mode === 'draw' ? shuffle([subject, ...(aiLike && aiLike.length >= 3 ? aiLike.slice(0, 3) : similarSubjects(subject, 3))]) : [];
     this.guesses = {};
     this.reveal = null;
     this.guessStart = Date.now();
@@ -1044,9 +1191,11 @@ export class HostEngine {
     if (this.phase !== 'discuss') return;
     this.phase = 'vote';
     this.guesses = {};
-    this.duration = VOTE_MS;
-    this.endsAt = Date.now() + this.duration;
-    this.setTimer(this.duration, () => this.resolveVote());
+    // No vote timer: the phase ends when every online player has
+    // voted (checkProgress), or when the host skips it.
+    this.duration = 0;
+    this.endsAt = 0;
+    this.clearTimer();
     this.emit();
   }
 

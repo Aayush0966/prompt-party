@@ -22,10 +22,24 @@ player id) and join with the 4-letter code.
 | Variable | Needed for |
 | --- | --- |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Realtime rooms. Required. Find them in Supabase under Project settings, API. |
-| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Real images. Optional. The token needs the "Workers AI" permission. |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Real images in production, and AI-invented game words via a Workers AI text model. Optional. The token needs the "Workers AI" permission. |
+| `DEPLOY_ENV` | `production` (or unset) uses Cloudflare Workers AI for images; `local` uses the friend GPU through the relay only. Set `local` in `.env.local`, leave unset in Vercel. |
+| `RELAY_URL`, `PARTY_ROOM_CODE` | Friend GPUs. Optional. See "Friend GPUs" below. |
+| `GPU_WORKER` | Name of the one friend GPU a deployment should prefer. Optional. See "Friend GPUs" below. |
 
-Without the Cloudflare pair, `/api/generate` returns generated demo drawings so the game is still
-fully playable. The same fallback is used if a single Workers AI call fails.
+Round content — Sabotage themes, Copy target scenes, Impostor word pairs and
+Draw subjects (with lookalikes for the guess options) — is invented fresh by a
+text model through `/api/words`: Cloudflare Workers AI when configured, else
+the keyless Pollinations text API. The host fetches batches in the lobby and
+between rounds and passes along everything already used, so words do not
+repeat from game to game. The built-in banks in `lib/challenges.ts` and
+`lib/modes.ts` remain only as the fallback when no provider answers.
+
+
+`/api/generate` picks one image provider from `DEPLOY_ENV` and never falls back
+to the other: `production` (or unset) uses Cloudflare Workers AI only, `local`
+uses the friend GPU through the relay only. If the chosen provider is down or
+unconfigured, the game answers with an honest error instead of a fake picture.
 
 No database tables are needed. The game only uses Realtime Broadcast and Presence on public
 channels, which Supabase allows by default.
@@ -132,6 +146,48 @@ tsconfig.json                   TypeScript configuration
 package.json                    Scripts and dependencies
 ```
 
+## Friend GPUs (optional)
+
+A friend can donate their laptop GPU. Players never install anything: they just open the site.
+The volunteer runs one command, which starts a local ComfyUI with FLUX.2 klein 4B and dials out
+to the relay. No ports are opened and no port forwarding is needed.
+
+**1. Deploy the relay** (Cloudflare free tier, from `relay/`):
+
+```bash
+npx wrangler deploy
+npx wrangler secret put ROOM_CODE      # any shared passphrase; the host picks it
+```
+
+**2. Point the game at it.** In Vercel (or `.env.local`), set `RELAY_URL` to the relay's URL and
+`PARTY_ROOM_CODE` to the same passphrase. Redeploy.
+
+**Choosing which GPU serves which deployment.** When several friends' workers are connected,
+jobs normally spread across all of them. To pin a deployment to one GPU, set `GPU_WORKER` to
+that worker's name — the name it connects with (its `--name`, or its computer's name by
+default; the worker prints `Connected to the relay as "<name>"` on startup). The relay then
+sends that deployment's jobs to the named worker whenever it is online, and falls back to any
+other online worker when it is not, so a game never breaks because one PC is off. Typical
+setup: production uses Cloudflare, so `GPU_WORKER` only matters for local play —
+set it in `.env.local` to the worker whose GPU should serve local games.
+
+**3. The volunteer runs the worker** (Node 22+, Python 3.10+, git, about 20 GB free disk, NVIDIA GPU
+with 8 GB VRAM or more recommended):
+
+```bash
+node worker/prompt-party-worker.mjs --relay https://<your-relay> --room <passphrase>
+```
+
+The first run clones ComfyUI into `~/.prompt-party/ComfyUI`, installs PyTorch and the ComfyUI
+requirements, and downloads the three model files (about 12.5 GB, resumable). Later runs skip
+straight to starting. If PyTorch cannot see the GPU, set `TORCH_INDEX_URL` to the CUDA index from
+pytorch.org and rerun.
+
+The lobby shows `GPUs online: N` to the host while a worker is connected. If the named
+worker is offline, local image generation answers with an honest error — there is
+no cloud fallback in local mode.
+
+
 ## Party modes
 
 The host selects a mode while creating a room, or changes it in the lobby. The
@@ -202,12 +258,13 @@ structure, and confetti finish. Classic retains the rules and scoring above.
 - **The Impostor:** everyone privately receives one word; one random player gets
   a related but different word. Nobody is told their role. Write for 60 seconds,
   inspect all attributed images and discuss in party chat for 30 seconds, then
-  secretly vote for 20 seconds. A unique highest vote catches the impostor only
-  if it names them. Ties let the impostor survive; if nobody votes at all, no
-  one earns the impostor bonus. A successful team earns 200 each; a surviving
-  impostor earns 300. Roles rotate without repeats until everyone has been
-  impostor. Incomplete votes expire automatically. Rejoining players receive
-  their current secret again.
+  secretly vote. Voting has no timer in any mode: the vote ends when every
+  player still in the game has voted (the host can also skip it). A unique
+  highest vote catches the impostor only if it names them. Ties let the
+  impostor survive; if nobody votes at all, no one earns the impostor bonus.
+  A successful team earns 200 each; a surviving impostor earns 300. Roles
+  rotate without repeats until everyone has been impostor. Rejoining players
+  receive their current secret again.
 
 Sketches are sent as 384px JPEG inputs to Workers AI's
 `@cf/black-forest-labs/flux-2-klein-4b`, using multipart `input_image_0` uploads.

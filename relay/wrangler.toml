@@ -1,0 +1,15 @@
+# Prompt Party relay. Deploy from this folder:
+#   npx wrangler deploy
+#   npx wrangler secret put ROOM_CODE     # must equal PARTY_ROOM_CODE in the game
+# Free plan: Durable Objects must use SQLite-backed classes (the migration below).
+name = "prompt-party-relay"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "Relay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Relay"]
