@@ -145,7 +145,6 @@ function CopyWrite({ g }: { g: GameApi }) {
 
 function CopyVote({ g }: { g: GameApi }) {
   const s = g.view!.state;
-  const deadline = g.view!.deadline;
   const [pick, setPick] = useRoomDraft(`${s.code}_${s.round}_copyvote`, s.gameId);
   const voted = s.guessed.includes(g.meId);
   const myPick = voted ? pick : '';
@@ -165,7 +164,6 @@ function CopyVote({ g }: { g: GameApi }) {
             {s.guessed.length} vote{s.guessed.length === 1 ? '' : 's'} in. Tap the copy closest to the target.
           </p>
         </div>
-        <TimerRing deadline={deadline} duration={s.duration} />
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden lg:flex-row lg:gap-6">

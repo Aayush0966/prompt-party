@@ -11,6 +11,9 @@ const { HostEngine } = require('../lib/engine.ts');
 const { SUBJECTS } = require('../lib/modes.ts');
 const { SABOTAGE_THEMES } = require('../lib/challenges.ts');
 const sketch = 'data:image/jpeg;base64,/9j/2Q==';
+// Route tests must never reach a real GPU relay, Cloudflare or Pollinations.
+for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER', 'DEPLOY_ENV']) delete process.env[key];
+
 const offline = async () => { throw new Error('offline'); };
 
 function fixture(mode = 'copy', count = 3) {
@@ -127,6 +130,87 @@ test('Copy the Picture: a timed-out round fills in fallbacks, and a tied vote pa
   } finally {
     f.restore();
   }
+});
+
+test('Vote phases have no timer: they end only when every online player has voted', async () => {
+  const s = fixture('sabotage');
+  try {
+    s.engine.start();
+    s.ids.forEach((id) => s.engine.prompt(id, `${id} dragon`));
+    await s.advance(900);
+    s.engine.skip();
+    assert.equal(s.engine.snapshot().phase, 'vote');
+    assert.equal(s.engine.snapshot().endsIn, 0, 'the vote snapshot carries no deadline');
+    assert.equal(s.engine.snapshot().duration, 0, 'the vote phase has no duration');
+    // Everyone but the last player votes; a long wait changes nothing.
+    s.ids.slice(0, -1).forEach((id) => s.engine.vote(id, s.ids[0]));
+    await s.advance(120000);
+    assert.equal(s.engine.snapshot().phase, 'vote', 'no timer can end the vote early');
+    s.engine.vote(s.ids[s.ids.length - 1], s.ids[0]);
+    assert.equal(s.engine.snapshot().phase, 'reveal', 'the last vote ends the phase at once');
+  } finally { s.restore(); }
+
+  const c = fixture('copy');
+  try {
+    c.engine.start();
+    await c.advance(100);
+    c.ids.forEach((id) => c.engine.prompt(id, `copy by ${id}`));
+    await c.advance(900);
+    assert.equal(c.engine.snapshot().phase, 'vote');
+    assert.equal(c.engine.snapshot().endsIn, 0, 'copy votes carry no deadline either');
+    c.ids.slice(0, -1).forEach((id) => c.engine.vote(id, c.ids[0]));
+    await c.advance(120000);
+    assert.equal(c.engine.snapshot().phase, 'vote');
+    c.engine.vote(c.ids[c.ids.length - 1], c.ids[0]);
+    assert.equal(c.engine.snapshot().phase, 'reveal');
+  } finally { c.restore(); }
+});
+
+test('AI-invented words replace the banks when the words service answers', async () => {
+  const themes = ['Neon jungle', 'Breakfast world', 'Tiny Olympics', 'Pirate school', 'Cloud fishing', 'Robot garden'];
+  const f = fixture('sabotage');
+  const stub = global.fetch;
+  global.fetch = async (url, init) => (String(url).includes('/api/words') ? { json: async () => ({ items: themes }) } : stub(url, init));
+  try {
+    f.engine.refillWords();
+    await f.advance(0);
+    f.engine.start();
+    assert.ok(themes.includes(f.engine.snapshot().challenge), 'the round theme is AI-invented, not from the bank');
+    const first = f.engine.snapshot().challenge;
+    f.ids.forEach((id) => f.engine.prompt(id, `${id} dragon`));
+    await f.advance(900);
+    f.engine.skip();
+    f.ids.forEach((id) => f.engine.vote(id, f.ids[0]));
+    assert.equal(f.engine.snapshot().phase, 'reveal');
+    f.engine.skip(); f.engine.skip();
+    assert.equal(f.engine.snapshot().phase, 'write');
+    assert.equal(f.engine.snapshot().round, 2);
+    assert.ok(themes.includes(f.engine.snapshot().challenge), 'round 2 also uses an AI theme');
+    assert.notEqual(f.engine.snapshot().challenge, first, 'themes do not repeat inside a game');
+  } finally { global.fetch = stub; f.restore(); }
+});
+
+test('AI-invented draw subjects arrive with their own lookalikes for the guess choices', async () => {
+  const subjects = Array.from({ length: 24 }, (_, i) => ({ s: `gadget ${i}`, like: [`widget ${i}`, `gizmo ${i}`, `thingamajig ${i}`] }));
+  const f = fixture('draw');
+  const stub = global.fetch;
+  global.fetch = async (url, init) => (String(url).includes('/api/words') ? { json: async () => ({ items: subjects }) } : stub(url, init));
+  try {
+    f.engine.refillWords();
+    await f.advance(0);
+    f.engine.start();
+    const dealt = f.ids.map((id) => f.secret(id).word);
+    assert.ok(dealt.every((w) => subjects.some((x) => x.s === w)), 'every sketch subject is AI-invented');
+    f.ids.forEach((id) => f.engine.sketch(id, sketch));
+    await f.advance(900);
+    assert.equal(f.engine.snapshot().phase, 'guess');
+    const s = f.engine.snapshot();
+    const ownerId = f.owner(s.gallery[s.current]);
+    const entry = subjects.find((x) => x.s === f.secret(ownerId).word);
+    const expected = new Set([entry.s, ...entry.like]);
+    assert.equal(s.choices.length, 4);
+    assert.ok(s.choices.every((c) => expected.has(c)), 'guess options are the AI lookalikes of the AI subject');
+  } finally { global.fetch = stub; f.restore(); }
 });
 
 test('Sabotage deals a theme, the AI secretly recreates one random image, and the party votes Among Us-style', async () => {
@@ -272,8 +356,11 @@ test('Impostor plays with two players, ties mean survival, and the impostor is r
     // player again, so the test only checks the round plays through with a
     // valid impostor.
     f.ids.forEach(id => f.engine.prompt(id, 'mystery'));
-    await f.advance(900); f.engine.skip(); await f.advance(20000);
+    await f.advance(900); f.engine.skip();
+    // No vote timer anymore: the round only resolves once everyone voted.
+    f.engine.vote('p0', 'p1'); f.engine.vote('p1', 'p0'); f.engine.vote('p2', 'p0');
     assert.ok(f.ids.includes(f.engine.snapshot().impostorResult.impostors[0]));
+
   } finally { f.restore(); }
 });
 
@@ -308,13 +395,58 @@ test('Room limits reject a ninth player and require two before starting', () => 
   } finally { f.restore(); }
 });
 
-test('All new modes finish three rounds at their minimum and 8 players using only deadlines', async () => {
-  // Every mode's minimum is now 2 players.
+test('Generate API uses local GPU relay only and returns clear errors instead of demo art', async () => {
+  const originalFetch = global.fetch;
+  const savedRelay = process.env.RELAY_URL, savedRoom = process.env.PARTY_ROOM_CODE, savedDeployEnv = process.env.DEPLOY_ENV;
+  const request = body => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  try {
+    delete process.env.RELAY_URL; delete process.env.PARTY_ROOM_CODE;
+    process.env.DEPLOY_ENV = 'local';
+    global.fetch = offline;
+    let res = await POST(request({ prompt: 'mystery', sketch }));
+    let json = await res.json();
+    assert.equal(res.status, 503);
+    assert.equal(json.error, 'relay-unconfigured');
+    assert.ok(json.message.includes('RELAY_URL'));
+    res = await POST(request({ prompt: 'mystery', sketch: 'https://bad' })); assert.equal(res.status, 400);
+    res = await POST(request({})); assert.equal(res.status, 400);
+
+    process.env.RELAY_URL = 'https://relay.test'; process.env.PARTY_ROOM_CODE = 'room-secret';
+    const calls = [];
+    global.fetch = async (url, init) => { calls.push({ url, init }); return Response.json({ image: 'gpu-encoded-image' }); };
+    res = await POST(request({ prompt: 'dragon' })); json = await res.json();
+    assert.equal(json.demo, false); assert.equal(json.provider, 'gpu');
+    assert.equal(calls[0].url, 'https://relay.test/generate');
+    assert.equal(JSON.parse(calls[0].init.body).mode, 'text');
+    await POST(request({ prompt: 'enhance this sketch', sketch }));
+    assert.equal(JSON.parse(calls[1].init.body).mode, 'sketch');
+    assert.equal(JSON.parse(calls[1].init.body).image, sketch.split(',')[1]);
+    global.fetch = async () => { throw new Error('offline'); };
+    res = await POST(request({ prompt: 'mystery', sketch })); assert.equal(res.status, 503);
+  } finally {
+    global.fetch = originalFetch;
+    if (savedRelay === undefined) delete process.env.RELAY_URL; else process.env.RELAY_URL = savedRelay;
+    if (savedRoom === undefined) delete process.env.PARTY_ROOM_CODE; else process.env.PARTY_ROOM_CODE = savedRoom;
+    if (savedDeployEnv === undefined) delete process.env.DEPLOY_ENV; else process.env.DEPLOY_ENV = savedDeployEnv;
+  }
+});
+
+test('All new modes finish three rounds at their minimum and 8 players', async () => {
+  // Every mode's minimum is now 2 players. Timed phases run on their
+  // deadlines; vote phases have no timer, so the driver casts a vote
+  // for every player whenever a vote is open.
+
   for (const mode of ['sabotage', 'draw', 'impostor']) for (const count of [2, 8]) {
     const f = fixture(mode, count);
     try {
       f.engine.start();
-      await f.advance(1000000);
+      for (let i = 0; i < 300 && f.engine.snapshot().phase !== 'final'; i++) {
+        const s = f.engine.snapshot();
+        if (s.phase === 'vote') {
+          const owners = [...new Set(Object.values(s.imageOwners))];
+          f.ids.forEach((id) => f.engine.vote(id, owners.find((o) => o !== id) ?? owners[0]));
+        } else await f.advance(70000);
+      }
       assert.equal(f.engine.snapshot().phase, 'final', `${mode}/${count} players`);
       assert.equal(f.engine.snapshot().round, 3);
       assert.ok(f.engine.snapshot().players.every(p => Number.isFinite(p.score)));
@@ -343,6 +475,10 @@ test('A mode ends cleanly if fewer than its minimum players remain at the next r
   try {
     // Minimum is 2 now, so two of the three must leave before the game ends early.
     f.engine.start(); f.engine.leave('p1'); f.engine.leave('p2'); await f.advance(200000);
+    // The vote has no timer: it waits for the one player still online.
+    assert.equal(f.engine.snapshot().phase, 'vote');
+    f.engine.vote('p0', Object.values(f.engine.snapshot().imageOwners)[0]);
+    await f.advance(60000);
     assert.equal(f.engine.snapshot().phase, 'final'); assert.equal(f.engine.snapshot().round, 1);
   } finally { f.restore(); }
 });
@@ -693,6 +829,47 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
   } finally { f.restore(); }
 });
 
+const RELAY = 'https://relay.test';
+const GPU_KEYS = ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER', 'DEPLOY_ENV'];
+const ok = (body) => async () => Response.json(body);
+const fails = (status, body) => async () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const gpuRequest = (ip, body) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body) });
+
+async function withProviders(handlers, fn, env = {}) {
+  const realFetch = global.fetch;
+  const saved = Object.fromEntries(GPU_KEYS.map((key) => [key, process.env[key]]));
+  Object.assign(process, {});
+  Object.assign(process.env, { RELAY_URL: RELAY, PARTY_ROOM_CODE: 'room-secret', DEPLOY_ENV: 'local' }, env);
+  const calls = [];
+  global.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    const match = Object.keys(handlers).find((prefix) => String(url).startsWith(prefix));
+    if (!match) throw new Error(`no provider at ${url}`);
+    return handlers[match](init);
+  };
+  try {
+    return await fn(calls);
+  } finally {
+    global.fetch = realFetch;
+    for (const key of GPU_KEYS) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+  }
+}
+
+test('Generate API has no artificial rate limit, prompt length cap, or body size cap', async () => {
+  await withProviders({ [RELAY]: ok({ image: 'gpu-ok' }) }, async (calls) => {
+    for (let i = 0; i < 30; i++) {
+      const res = await POST(gpuRequest('203.0.113.1', { prompt: `mystery ${i}` }));
+      assert.equal(res.status, 200);
+    }
+    const longPrompt = 'x'.repeat(1500);
+    const bigSketch = `data:image/jpeg;base64,${Buffer.from('x'.repeat(130000)).toString('base64')}`;
+    const res = await POST(gpuRequest('203.0.113.1', { prompt: longPrompt, sketch: bigSketch }));
+    assert.equal(res.status, 200);
+    assert.equal(calls.length, 31);
+  });
+});
+
+
 test('Every mode starts with two players and none starts with one', async () => {
   for (const mode of ['copy', 'sabotage', 'draw', 'impostor']) {
     const two = fixture(mode, 2);
@@ -703,7 +880,13 @@ test('Every mode starts with two players and none starts with one', async () => 
   const copy = fixture('copy', 2);
   try {
     copy.engine.start();
-    await copy.advance(1000000);
+    for (let i = 0; i < 300 && copy.engine.snapshot().phase !== 'final'; i++) {
+      const s = copy.engine.snapshot();
+      if (s.phase === 'vote') {
+        const owners = [...new Set(Object.values(s.imageOwners))];
+        copy.ids.forEach((id) => copy.engine.vote(id, owners.find((o) => o !== id) ?? owners[0]));
+      } else await copy.advance(70000);
+    }
     assert.equal(copy.engine.snapshot().phase, 'final', 'copy/2 players finishes');
     assert.equal(copy.engine.snapshot().round, 3);
   } finally { copy.restore(); }
@@ -885,3 +1068,258 @@ test('Impostor word pairs are many, unique, and close cousins', () => {
   assert.equal(new Set(words).size, words.length, 'no word may appear in two pairs');
   assert.ok(words.every((w) => typeof w === 'string' && w.length > 0));
 });
+
+test('Local GPU answers a text prompt, and the room code travels with the job', async () => {
+  await withProviders({ [RELAY]: ok({ image: 'gpu-jpeg' }) }, async (calls) => {
+    const res = await POST(gpuRequest('203.0.113.40', { prompt: 'a dragon' }));
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { image: 'data:image/jpeg;base64,gpu-jpeg', demo: false, provider: 'gpu' });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, `${RELAY}/generate`);
+    const body = JSON.parse(calls[0].init.body);
+    assert.equal(body.roomCode, 'room-secret');
+    assert.equal(body.mode, 'text'); assert.equal(body.prompt, 'a dragon');
+    assert.equal(body.width, 512); assert.equal(body.height, 512);
+    assert.ok(Number.isInteger(body.seed) && body.seed >= 0);
+    assert.equal(body.image, undefined);
+  });
+});
+
+test('Sketches go to the local GPU as img2img and never reach cloud fallbacks', async () => {
+  await withProviders({ [RELAY]: ok({ image: 'gpu-sketch' }) }, async (calls) => {
+    const res = await POST(gpuRequest('203.0.113.41', { prompt: 'enhance sketch', sketch }));
+    assert.equal((await res.json()).provider, 'gpu');
+    const body = JSON.parse(calls[0].init.body);
+    assert.equal(body.mode, 'sketch');
+    assert.equal(body.image, sketch.split(',')[1]);
+  });
+  await withProviders({ [RELAY]: fails(503, { error: 'worker-failed' }) }, async (calls) => {
+    const res = await POST(gpuRequest('203.0.113.42', { prompt: 'enhance sketch', sketch }));
+    assert.equal(res.status, 503);
+    const json = await res.json();
+    assert.equal(json.error, 'worker-failed');
+    assert.ok(json.message.includes('Local GPU worker failed'));
+    assert.equal(calls.length, 1);
+  });
+});
+
+test('With no free worker the API returns a clear error instead of cloud fallback', async () => {
+  await withProviders({ [RELAY]: fails(503, { error: 'no-worker' }) }, async (calls) => {
+    const res = await POST(gpuRequest('203.0.113.43', { prompt: 'a dragon' }));
+    assert.equal(res.status, 503);
+    const json = await res.json();
+    assert.equal(json.error, 'no-worker');
+    assert.ok(json.message.includes('No local GPU worker'));
+    assert.equal(calls.length, 1);
+  });
+});
+
+test('GPU_WAIT_MS aborts a hung relay call with a clear error', async () => {
+  const hang = (init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+  await withProviders({ [RELAY]: hang }, async (calls) => {
+    const res = await POST(gpuRequest('203.0.113.44', { prompt: 'a dragon' }));
+    assert.equal(res.status, 503);
+    const json = await res.json();
+    assert.equal(json.error, 'relay-unreachable');
+    assert.equal(calls.length, 1);
+  }, { GPU_WAIT_MS: '50' });
+});
+
+test('Relay room-code rejection returns 403 with clear message', async () => {
+  await withProviders({ [RELAY]: fails(403, { error: 'bad-room-code' }) }, async (calls) => {
+    const res = await POST(gpuRequest('203.0.113.45', { prompt: 'a dragon' }));
+    assert.equal(res.status, 403);
+    const json = await res.json();
+    assert.equal(json.error, 'bad-room-code');
+    assert.equal(JSON.parse(calls[0].init.body).roomCode, 'room-secret');
+  });
+});
+
+test('GPU status reports connected friends, stays silent without a relay, and survives a dead relay', async () => {
+  const { GET } = require('../app/api/gpu-status/route.ts');
+  await withProviders({ [RELAY]: ok({ online: 2 }) }, async (calls) => {
+    assert.deepEqual(await (await GET()).json(), { configured: true, online: 2 });
+    assert.equal(calls[0].url, `${RELAY}/status?roomCode=room-secret`);
+  });
+  await withProviders({ [RELAY]: () => { throw new Error('relay down'); } }, async () => {
+    assert.deepEqual(await (await GET()).json(), { configured: true, online: 0 });
+  });
+  await withProviders({}, async (calls) => {
+    assert.deepEqual(await (await GET()).json(), { configured: false, online: 0 });
+    assert.equal(calls.length, 0);
+  }, { RELAY_URL: '' });
+});
+
+// ---------- relay core (relay/src/core.ts) ----------
+
+function fakeClock() {
+  let now = 0, seq = 0;
+  const timers = new Map();
+  return {
+    now: () => now,
+    setTimeout(fn, ms) { const id = ++seq; timers.set(id, { at: now + ms, fn }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    pending: () => timers.size,
+    advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        const next = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!next) break;
+        timers.delete(next[0]);
+        now = next[1].at;
+        next[1].fn();
+      }
+      now = end;
+    },
+  };
+}
+
+function fakeSink() {
+  const sink = { messages: [], closed: false, send(data) { sink.messages.push(JSON.parse(data)); }, close() { sink.closed = true; } };
+  return sink;
+}
+
+const jobsSent = (sink) => sink.messages.filter((m) => m.type === 'job');
+const relayJob = (extra = {}) => ({ roomCode: 'room-secret', prompt: 'a dragon', mode: 'text', width: 512, height: 512, seed: 7, ...extra });
+
+test('Relay rejects wrong or missing room codes at every entry point', async () => {
+  const { RelayCore } = require('../relay/src/core.ts');
+  const relay = new RelayCore('room-secret', fakeClock());
+  const sink = fakeSink();
+  const denied = { ok: false, status: 403, error: 'bad-room-code' };
+  assert.equal(relay.connect('wrong', 'w1', sink), false);
+  assert.equal(relay.connect(undefined, 'w1', sink), false);
+  assert.deepEqual(relay.status('nope'), denied);
+  assert.deepEqual(await relay.generate(relayJob({ roomCode: 'wrong' })), denied);
+  const { roomCode, ...noCode } = relayJob();
+  assert.deepEqual(await relay.generate(noCode), denied);
+  assert.ok(relay.connect('room-secret', 'w1', sink));
+  assert.deepEqual(await relay.generate(noCode), denied);
+  assert.equal(jobsSent(sink).length, 0, 'no job reaches a worker without the room code');
+});
+
+test('Relay hands jobs to idle workers round-robin and returns their images', async () => {
+  const { RelayCore } = require('../relay/src/core.ts');
+  const relay = new RelayCore('room-secret', fakeClock());
+  const a = fakeSink(), b = fakeSink();
+  relay.connect('room-secret', 'a', a);
+  relay.connect('room-secret', 'b', b);
+  const first = relay.generate(relayJob({ prompt: 'one' }));
+  const second = relay.generate(relayJob({ prompt: 'two' }));
+  assert.equal(jobsSent(a).length, 1); assert.equal(jobsSent(b).length, 1);
+  assert.equal(jobsSent(a)[0].prompt, 'one'); assert.equal(jobsSent(b)[0].prompt, 'two');
+  relay.receive('a', JSON.stringify({ type: 'result', jobId: jobsSent(a)[0].jobId, image: 'img-a' }));
+  relay.receive('b', JSON.stringify({ type: 'error', jobId: jobsSent(b)[0].jobId, error: 'comfy down' }));
+  assert.deepEqual(await first, { ok: true, image: 'img-a' });
+  assert.deepEqual(await second, { ok: false, status: 503, error: 'worker-failed' });
+
+  relay.receive('a', JSON.stringify({ type: 'ping' }));
+  assert.equal(a.messages.at(-1).type, 'pong');
+
+  const third = relay.generate(relayJob({ prompt: 'sketchy', mode: 'sketch', image: 'c2tldGNo' }));
+  const sent = [...jobsSent(a), ...jobsSent(b)].find((m) => m.prompt === 'sketchy');
+  assert.equal(sent.mode, 'sketch'); assert.equal(sent.image, 'c2tldGNo');
+  const owner = jobsSent(a).includes(sent) ? 'a' : 'b';
+  const other = owner === 'a' ? 'b' : 'a';
+  relay.receive(other, JSON.stringify({ type: 'result', jobId: sent.jobId, image: 'forged' }));
+  relay.receive(owner, JSON.stringify({ type: 'result', jobId: sent.jobId, image: 'img-3' }));
+  assert.deepEqual(await third, { ok: true, image: 'img-3' });
+});
+
+test('Relay prefers the named worker, and falls back to any worker when it is offline', async () => {
+  const { RelayCore } = require('../relay/src/core.ts');
+  const relay = new RelayCore('room-secret', fakeClock());
+  const mine = fakeSink(), friend = fakeSink();
+  relay.connect('room-secret', 'a', mine, 'my-pc');
+  relay.connect('room-secret', 'b', friend, 'friend-pc');
+
+  const first = relay.generate(relayJob({ prompt: 'one', worker: 'friend-pc' }));
+  const second = relay.generate(relayJob({ prompt: 'two', worker: 'FRIEND-PC' }));
+  assert.equal(jobsSent(friend).length, 2, 'named worker takes every job while online (case-insensitive)');
+  assert.equal(jobsSent(mine).length, 0);
+  relay.receive('b', JSON.stringify({ type: 'result', jobId: jobsSent(friend)[0].jobId, image: 'img-1' }));
+  relay.receive('b', JSON.stringify({ type: 'result', jobId: jobsSent(friend)[1].jobId, image: 'img-2' }));
+  assert.deepEqual(await first, { ok: true, image: 'img-1' });
+  assert.deepEqual(await second, { ok: true, image: 'img-2' });
+
+  relay.disconnect('b');
+  const third = relay.generate(relayJob({ prompt: 'three', worker: 'friend-pc' }));
+  assert.equal(jobsSent(mine).length, 1, 'offline preference falls back to any live worker');
+  relay.receive('a', JSON.stringify({ type: 'result', jobId: jobsSent(mine)[0].jobId, image: 'img-3' }));
+  assert.deepEqual(await third, { ok: true, image: 'img-3' });
+  assert.equal(jobsSent(mine)[0].worker, undefined, 'the preference is never forwarded to the worker');
+});
+
+test('Relay fails fast with no-worker, and fails a dropped worker’s job immediately with worker-failed', async () => {
+  const { RelayCore } = require('../relay/src/core.ts');
+  const clock = fakeClock();
+  const relay = new RelayCore('room-secret', clock);
+  assert.deepEqual(await relay.generate(relayJob()), { ok: false, status: 503, error: 'no-worker' });
+  assert.equal(clock.pending(), 0);
+
+  const dropped = fakeSink();
+  relay.connect('room-secret', 'd', dropped);
+  const lost = relay.generate(relayJob());
+  relay.disconnect('d');
+  assert.deepEqual(await lost, { ok: false, status: 503, error: 'worker-failed' });
+});
+
+test('Relay has no artificial room rate limit or prompt/image size caps, and drops silent workers', async () => {
+  const { RelayCore, WORKER_STALE_MS } = require('../relay/src/core.ts');
+  const clock = fakeClock();
+  const relay = new RelayCore('room-secret', clock);
+  const sink = fakeSink();
+  relay.connect('room-secret', 'w', sink);
+  for (let i = 0; i < 60; i++) {
+    const pending = relay.generate(relayJob({ prompt: `${'p'.repeat(500)}-${i}` }));
+    relay.receive('w', JSON.stringify({ type: 'result', jobId: jobsSent(sink).at(-1).jobId, image: `img${i}` }));
+    assert.deepEqual(await pending, { ok: true, image: `img${i}` });
+  }
+
+  const quiet = fakeSink();
+  relay.connect('room-secret', 'q', quiet);
+  clock.advance(WORKER_STALE_MS + 1);
+  relay.receive('w', JSON.stringify({ type: 'ping' }));
+  assert.deepEqual(relay.status('room-secret'), { ok: true, online: 1 });
+  assert.equal(quiet.closed, true, 'a silent worker is closed and dropped');
+});
+
+// ---------- worker graphs (worker/comfy.mjs) ----------
+
+test('Worker graphs are complete FLUX.2 klein 4B workflows, and the model list matches them', async () => {
+  const { textGraph, sketchGraph, OUTPUT_NODE, COMFY_REPO } = await import('../worker/comfy.mjs');
+  const { MODELS } = await import('../worker/models.mjs');
+  const dims = { prompt: 'a dragon', width: 512, height: 512, seed: 42 };
+  const wired = (graph) => {
+    for (const [id, node] of Object.entries(graph)) {
+      for (const value of Object.values(node.inputs)) {
+        if (Array.isArray(value)) assert.ok(graph[value[0]], `node ${id} links to missing node ${value[0]}`);
+      }
+    }
+  };
+  const text = textGraph(dims);
+  wired(text);
+  assert.equal(text[OUTPUT_NODE].class_type, 'PreviewImage');
+  assert.equal(text[2].inputs.type, 'flux2');
+  assert.equal(text[7].inputs.sampler_name, 'euler');
+  assert.equal(text[8].inputs.steps, 4);
+  assert.equal(text[9].inputs.cfg, 1);
+  assert.ok(Object.values(text).every((node) => node.class_type !== 'LoadImage'), 'text mode takes no input image');
+
+  const sketch = sketchGraph({ ...dims, imageName: 'sketch-1.jpg' });
+  wired(sketch);
+  assert.equal(sketch[20].inputs.image, 'sketch-1.jpg');
+  assert.equal(sketch[9].inputs.positive[0], '23');
+  assert.equal(sketch[9].inputs.negative[0], '24');
+  assert.equal(sketch[8].inputs.steps, 4);
+
+  const used = [text[1].inputs.unet_name, text[2].inputs.clip_name, text[3].inputs.vae_name].sort();
+  assert.deepEqual(MODELS.map((m) => m.name).sort(), used);
+  assert.ok(MODELS.every((m) => Number.isInteger(m.bytes) && m.url.startsWith('https://huggingface.co/')));
+  assert.ok(COMFY_REPO.startsWith('https://github.com/'));
+});
+
+test('Route tests leave the GPU environment variables as they found them', () => {
+  for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER', 'DEPLOY_ENV']) assert.equal(process.env[key], undefined, `${key} leaked into later tests`);
+});
+
