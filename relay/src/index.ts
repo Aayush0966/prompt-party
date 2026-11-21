@@ -69,6 +69,7 @@ export class Relay {
     if (!this.core.checkRoom(room)) return json({ error: 'bad-room-code' }, 403);
 
     const id = `w${++this.nextId}`;
+    const name = url.searchParams.get('name') ?? undefined;
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
@@ -89,7 +90,7 @@ export class Relay {
           // already closed
         }
       },
-    });
+    }, name);
     server.addEventListener('message', (event: { data: unknown }) => this.core.receive(id, String(event.data)));
     server.addEventListener('close', () => this.core.disconnect(id));
     server.addEventListener('error', () => this.core.disconnect(id));

@@ -14,6 +14,14 @@ export function roomCodeOf(input: unknown): unknown {
   return (input as { roomCode?: unknown } | null)?.roomCode;
 }
 
+// The game's optional preferred worker (GPU_WORKER env): a worker name
+// the relay should route to when it is online. Kept out of JobRequest
+// so it is never forwarded to the worker itself.
+export function workerOf(input: unknown): string | undefined {
+  const raw = (input as { worker?: unknown } | null)?.worker;
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : undefined;
+}
+
 export function parseJob(input: unknown): JobRequest | null {
   const body = input as Partial<Record<keyof JobRequest, unknown>> | null;
   if (!body || typeof body.prompt !== 'string') return null;

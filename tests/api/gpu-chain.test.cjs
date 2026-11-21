@@ -22,7 +22,17 @@ test('Local GPU answers a text prompt, and the room code travels with the job', 
     assert.equal(body.height, 512);
     assert.ok(Number.isInteger(body.seed) && body.seed >= 0);
     assert.equal(body.image, undefined);
+    assert.equal(body.worker, undefined, 'no GPU_WORKER set, no preference sent');
   });
+});
+
+test('GPU_WORKER names the preferred friend GPU and travels with the job', async () => {
+  await withProviders({ [RELAY]: ok({ image: 'gpu-jpeg' }) }, async (calls) => {
+    const res = await POST(gpuRequest('203.0.113.45', { prompt: 'a dragon' }));
+    assert.equal(res.status, 200);
+    const body = JSON.parse(calls[0].init.body);
+    assert.equal(body.worker, 'friend-pc', 'the relay is told which GPU to prefer');
+  }, { GPU_WORKER: 'friend-pc' });
 });
 
 test('Sketches go to the local GPU as img2img and fail clearly when the worker fails', async () => {
@@ -68,5 +78,5 @@ test('Relay room-code rejection returns 403 with clear explanation', async () =>
 });
 
 test('Route tests leave the GPU environment variables as they found them', () => {
-  for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS']) assert.equal(process.env[key], undefined, `${key} leaked into later tests`);
+  for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER']) assert.equal(process.env[key], undefined, `${key} leaked into later tests`);
 });

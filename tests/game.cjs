@@ -14,7 +14,7 @@ const { SUBJECTS } = require('../lib/modes.ts');
 const { SABOTAGE_THEMES } = require('../lib/challenges.ts');
 const sketch = 'data:image/jpeg;base64,/9j/2Q==';
 // Route tests must never reach a real GPU relay, Cloudflare or Pollinations.
-for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS']) delete process.env[key];
+for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER']) delete process.env[key];
 const offline = async () => { throw new Error('offline'); };
 
 function fixture(mode = 'copy', count = 3) {
@@ -732,7 +732,7 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
 });
 
 const RELAY = 'https://relay.test';
-const GPU_KEYS = ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS'];
+const GPU_KEYS = ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER'];
 const ok = (body) => async () => Response.json(body);
 const fails = (status, body) => async () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const gpuRequest = (ip, body) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body) });
@@ -1121,6 +1121,30 @@ test('Relay hands jobs to idle workers round-robin and returns their images', as
   assert.deepEqual(await third, { ok: true, image: 'img-3' });
 });
 
+test('Relay prefers the named worker, and falls back to any worker when it is offline', async () => {
+  const { RelayCore } = require('../relay/src/core.ts');
+  const relay = new RelayCore('room-secret', fakeClock());
+  const mine = fakeSink(), friend = fakeSink();
+  relay.connect('room-secret', 'a', mine, 'my-pc');
+  relay.connect('room-secret', 'b', friend, 'friend-pc');
+
+  const first = relay.generate(relayJob({ prompt: 'one', worker: 'friend-pc' }));
+  const second = relay.generate(relayJob({ prompt: 'two', worker: 'FRIEND-PC' }));
+  assert.equal(jobsSent(friend).length, 2, 'named worker takes every job while online (case-insensitive)');
+  assert.equal(jobsSent(mine).length, 0);
+  relay.receive('b', JSON.stringify({ type: 'result', jobId: jobsSent(friend)[0].jobId, image: 'img-1' }));
+  relay.receive('b', JSON.stringify({ type: 'result', jobId: jobsSent(friend)[1].jobId, image: 'img-2' }));
+  assert.deepEqual(await first, { ok: true, image: 'img-1' });
+  assert.deepEqual(await second, { ok: true, image: 'img-2' });
+
+  relay.disconnect('b');
+  const third = relay.generate(relayJob({ prompt: 'three', worker: 'friend-pc' }));
+  assert.equal(jobsSent(mine).length, 1, 'offline preference falls back to any live worker');
+  relay.receive('a', JSON.stringify({ type: 'result', jobId: jobsSent(mine)[0].jobId, image: 'img-3' }));
+  assert.deepEqual(await third, { ok: true, image: 'img-3' });
+  assert.equal(jobsSent(mine)[0].worker, undefined, 'the preference is never forwarded to the worker');
+});
+
 test('Relay fails fast with no-worker, and fails a dropped worker’s job immediately with worker-failed', async () => {
   const { RelayCore } = require('../relay/src/core.ts');
   const clock = fakeClock();
@@ -1191,5 +1215,5 @@ test('Worker graphs are complete FLUX.2 klein 4B workflows, and the model list m
 });
 
 test('Route tests leave the GPU environment variables as they found them', () => {
-  for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS']) assert.equal(process.env[key], undefined, `${key} leaked into later tests`);
+  for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER']) assert.equal(process.env[key], undefined, `${key} leaked into later tests`);
 });

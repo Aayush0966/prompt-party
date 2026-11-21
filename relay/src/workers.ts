@@ -3,6 +3,7 @@ import type { Clock, WorkerSink } from './types';
 
 export interface Worker {
   id: string;
+  name: string;
   sink: WorkerSink;
   lastSeen: number;
   jobs: Set<string>;
@@ -14,8 +15,9 @@ export class WorkerPool {
 
   constructor(private readonly clock: Clock) {}
 
-  add(id: string, sink: WorkerSink, lastSeen: number): void {
-    this.workers.set(id, { id, sink, lastSeen, jobs: new Set() });
+  add(id: string, sink: WorkerSink, lastSeen: number, name?: string): void {
+    const label = typeof name === 'string' && name.trim() ? name.trim() : id;
+    this.workers.set(id, { id, name: label, sink, lastSeen, jobs: new Set() });
   }
 
   get(id: string): Worker | undefined {
@@ -42,14 +44,20 @@ export class WorkerPool {
     return [...this.workers.values()];
   }
 
-  // Rotating the start point spreads ties across friends.
-  pick(): Worker | undefined {
+  // Rotating the start point spreads ties across friends. A preferred
+  // worker name (the game's GPU_WORKER env) narrows the pool to the
+  // live workers with that name; if none is online, any live worker
+  // serves, so a party never breaks because one friend's PC is off.
+  pick(preferredName?: string): Worker | undefined {
     const list = this.live();
     if (!list.length) return undefined;
-    const start = this.cursor++ % list.length;
-    let best = list[start];
-    for (let i = 1; i < list.length; i++) {
-      const candidate = list[(start + i) % list.length];
+    const wanted = preferredName?.trim().toLowerCase();
+    const pool = wanted ? list.filter((w) => w.name.toLowerCase() === wanted) : [];
+    const from = pool.length ? pool : list;
+    const start = this.cursor++ % from.length;
+    let best = from[start];
+    for (let i = 1; i < from.length; i++) {
+      const candidate = from[(start + i) % from.length];
       if (candidate.jobs.size < best.jobs.size) best = candidate;
     }
     return best;

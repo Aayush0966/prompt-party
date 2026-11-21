@@ -50,6 +50,34 @@ test('Relay hands jobs to idle workers round-robin and returns their images', as
   assert.deepEqual(await third, { ok: true, image: 'img-3' });
 });
 
+test('Relay prefers the named worker, and falls back to any worker when it is offline', async () => {
+  const relay = new RelayCore('room-secret', fakeClock());
+  const mine = fakeSink(), friend = fakeSink();
+  relay.connect('room-secret', 'a', mine, undefined, 'my-pc');
+  relay.connect('room-secret', 'b', friend, undefined, 'friend-pc');
+
+  // Both idle: without a preference the jobs would split; with one,
+  // every job goes to the friend's GPU.
+  const first = relay.generate(relayJob({ prompt: 'one', worker: 'friend-pc' }));
+  const second = relay.generate(relayJob({ prompt: 'two', worker: 'FRIEND-PC' }));
+  assert.equal(jobsSent(friend).length, 2, 'named worker takes every job while online (case-insensitive)');
+  assert.equal(jobsSent(mine).length, 0);
+  relay.receive('b', JSON.stringify({ type: 'result', jobId: jobsSent(friend)[0].jobId, image: 'img-1' }));
+  relay.receive('b', JSON.stringify({ type: 'result', jobId: jobsSent(friend)[1].jobId, image: 'img-2' }));
+  assert.deepEqual(await first, { ok: true, image: 'img-1' });
+  assert.deepEqual(await second, { ok: true, image: 'img-2' });
+
+  // The preferred worker disconnects: the next job falls back instead
+  // of failing, so the game keeps running on the other GPU.
+  relay.disconnect('b');
+  const third = relay.generate(relayJob({ prompt: 'three', worker: 'friend-pc' }));
+  assert.equal(jobsSent(mine).length, 1, 'offline preference falls back to any live worker');
+  relay.receive('a', JSON.stringify({ type: 'result', jobId: jobsSent(mine)[0].jobId, image: 'img-3' }));
+  assert.deepEqual(await third, { ok: true, image: 'img-3' });
+  // The preference itself is never forwarded to the worker.
+  assert.equal(jobsSent(mine)[0].worker, undefined);
+});
+
 test('Relay fails fast with no-worker, and fails a dropped worker’s job immediately with worker-failed', async () => {
   const clock = fakeClock();
   const relay = new RelayCore('room-secret', clock);

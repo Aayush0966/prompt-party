@@ -4,7 +4,7 @@ const { generateLimiter } = require('../../lib/rate-limit.ts');
 const RELAY = 'https://relay.test';
 const CF = 'https://api.cloudflare.com';
 const POLL = 'https://image.pollinations.ai';
-const GPU_KEYS = ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'];
+const GPU_KEYS = ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER', 'CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'];
 const ok = (body) => async () => Response.json(body);
 const fails = (status, body) => async () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const pollinationsJpeg = async () => new Response(Buffer.from('pollinations-jpeg'), { headers: { 'Content-Type': 'image/jpeg' } });
@@ -12,7 +12,7 @@ const gpuRequest = (ip, body) => new Request('http://localhost/api/generate', { 
 
 // Route tests must never reach a real relay, Cloudflare or Pollinations.
 function clearProviderEnv() {
-  for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS']) delete process.env[key];
+  for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER']) delete process.env[key];
 }
 
 // Unmatched URLs throw, like an outage, so a test can never reach the network.

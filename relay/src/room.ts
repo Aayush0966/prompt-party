@@ -7,6 +7,7 @@ declare const WebSocketPair: new () => Record<0 | 1, Socket>;
 interface Attachment {
   id: string;
   lastSeen: number;
+  name?: string;
 }
 
 const clock: Clock = {
@@ -32,7 +33,7 @@ export class RelayRoom {
     this.core = new RelayCore(env.ROOM_CODE ?? '', clock);
     for (const socket of state.getWebSockets()) {
       const attachment = this.attachmentOf(socket);
-      if (attachment) this.core.register(attachment.id, sinkFor(socket), attachment.lastSeen);
+      if (attachment) this.core.register(attachment.id, sinkFor(socket), attachment.lastSeen, attachment.name);
     }
   }
 
@@ -66,10 +67,11 @@ export class RelayRoom {
 
     const id = crypto.randomUUID();
     const now = Date.now();
+    const name = url.searchParams.get('name') ?? undefined;
     const { 0: client, 1: server } = new WebSocketPair();
     this.state.acceptWebSocket(server);
-    server.serializeAttachment({ id, lastSeen: now } satisfies Attachment);
-    this.core.register(id, sinkFor(server), now);
+    server.serializeAttachment({ id, lastSeen: now, name } satisfies Attachment);
+    this.core.register(id, sinkFor(server), now, name);
     return new Response(null, { status: 101, webSocket: client } as ResponseInit);
   }
 

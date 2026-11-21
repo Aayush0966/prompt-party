@@ -25,6 +25,7 @@ player id) and join with the 4-letter code.
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Realtime rooms. Required. Find them in Supabase under Project settings, API. |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Real images. Optional. The token needs the "Workers AI" permission. |
 | `RELAY_URL`, `PARTY_ROOM_CODE` | Friend GPUs. Optional. See "Friend GPUs" below. |
+| `GPU_WORKER` | Name of the one friend GPU a deployment should prefer. Optional. See "Friend GPUs" below. |
 
 `/api/generate` tries providers in this order and stops at the first real image:
 
@@ -162,6 +163,15 @@ npx wrangler secret put ROOM_CODE      # any shared passphrase; the host picks i
 
 **2. Point the game at it.** In Vercel (or `.env.local`), set `RELAY_URL` to the relay's URL and
 `PARTY_ROOM_CODE` to the same passphrase. Redeploy.
+
+**Choosing which GPU serves which deployment.** When several friends' workers are connected,
+jobs normally spread across all of them. To pin a deployment to one GPU, set `GPU_WORKER` to
+that worker's name — the name it connects with (its `--name`, or its computer's name by
+default; the worker prints `Connected to the relay as "<name>"` on startup). The relay then
+sends that deployment's jobs to the named worker whenever it is online, and falls back to any
+other online worker when it is not, so a game never breaks because one PC is off. Typical
+setup: `GPU_WORKER` in Vercel names the friend whose GPU serves the live site, while
+`GPU_WORKER` in `.env.local` names your own machine, so local testing never touches theirs.
 
 **3. The volunteer runs the worker** (Node 22+, Python 3.10+, git, about 20 GB free disk, NVIDIA GPU
 with 8 GB VRAM or more recommended):
