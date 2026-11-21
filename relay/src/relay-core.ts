@@ -1,6 +1,6 @@
 // No Cloudflare imports, so the relay rules run under plain Node tests.
 import { fail } from './errors';
-import { parseJob, roomCodeOf, type JobRequest } from './validate';
+import { parseJob, roomCodeOf, workerOf, type JobRequest } from './validate';
 import { WorkerPool, type Worker } from './workers';
 import type { Clock, GenerateOutcome, StatusOutcome, WorkerSink } from './types';
 
@@ -40,16 +40,16 @@ export class RelayCore {
     return typeof code === 'string' && code.length > 0 && code === this.roomCode;
   }
 
-  connect(roomCode: unknown, id: string, sink: WorkerSink, lastSeen = this.clock.now()): boolean {
+  connect(roomCode: unknown, id: string, sink: WorkerSink, lastSeen = this.clock.now(), name?: string): boolean {
     if (!this.checkRoom(roomCode)) return false;
-    this.register(id, sink, lastSeen);
+    this.register(id, sink, lastSeen, name);
     return true;
   }
 
   // Unchecked on purpose: callers check the room code first, and sockets rebuilt
   // after hibernation were already authorised when they connected.
-  register(id: string, sink: WorkerSink, lastSeen: number): void {
-    this.pool.add(id, sink, lastSeen);
+  register(id: string, sink: WorkerSink, lastSeen: number, name?: string): void {
+    this.pool.add(id, sink, lastSeen, name);
   }
 
   receive(id: string, raw: string): void {
@@ -88,7 +88,7 @@ export class RelayCore {
     const job = parseJob(input);
     if (!job) return fail('bad-request');
     this.sweep();
-    const worker = this.pool.pick();
+    const worker = this.pool.pick(workerOf(input));
     if (!worker) return fail('no-worker');
     return this.dispatch(worker, job);
   }

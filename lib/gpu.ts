@@ -2,10 +2,17 @@
 
 const STATUS_TIMEOUT_MS = 3_000;
 
-export function gpuConfig(): { relay: string; room: string } | null {
+// GPU_WORKER optionally names the friend GPU the relay should prefer
+// (the name the worker connects with — its --name, or its computer's
+// name by default). Set it in Vercel to the friend who hosts games for
+// the live site, and in .env.local to your own machine, so production
+// and local play run on different GPUs. The relay falls back to any
+// online worker when the named one is off.
+export function gpuConfig(): { relay: string; room: string; worker?: string } | null {
   const relay = process.env.RELAY_URL?.trim().replace(/\/+$/, '');
   const room = process.env.PARTY_ROOM_CODE?.trim();
-  return relay && room ? { relay, room } : null;
+  const worker = process.env.GPU_WORKER?.trim() || undefined;
+  return relay && room ? { relay, room, worker } : null;
 }
 
 // GPU_WAIT_MS exists only so tests can enforce a short abort wait; production
@@ -77,6 +84,7 @@ export async function workerImageResult(prompt: string, sketch?: string): Promis
         height: 512,
         seed: Math.floor(Math.random() * 2 ** 31),
         roomCode: config.room,
+        worker: config.worker,
       }),
       signal: waitSignal(),
       cache: 'no-store',

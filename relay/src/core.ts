@@ -21,6 +21,7 @@ export interface Clock {
 
 interface Worker {
   id: string;
+  name: string;
   sink: WorkerSink;
   lastSeen: number;
   jobs: Set<string>;
@@ -69,9 +70,10 @@ export class RelayCore {
   }
 
   /** Registers a worker socket. Returns false (and registers nothing) on a wrong room code. */
-  connect(roomCode: unknown, id: string, sink: WorkerSink): boolean {
+  connect(roomCode: unknown, id: string, sink: WorkerSink, name?: string): boolean {
     if (!this.checkRoom(roomCode)) return false;
-    this.workers.set(id, { id, sink, lastSeen: this.clock.now(), jobs: new Set() });
+    const label = typeof name === 'string' && name.trim() ? name.trim() : id;
+    this.workers.set(id, { id, name: label, sink, lastSeen: this.clock.now(), jobs: new Set() });
     return true;
   }
 
@@ -114,7 +116,7 @@ export class RelayCore {
   generate(input: any): Promise<GenerateResult> {
     if (!this.checkRoom(input?.roomCode)) return Promise.resolve(fail('bad-room-code'));
     if (!validJob(input)) return Promise.resolve(fail('bad-request'));
-    const worker = this.pick();
+    const worker = this.pick(typeof input?.worker === 'string' ? input.worker : undefined);
     if (!worker) return Promise.resolve(fail('no-worker'));
 
     const jobId = `j${++this.seq}`;
@@ -156,14 +158,24 @@ export class RelayCore {
   }
 
   // Least busy worker wins; ties rotate so idle friends share the load round-robin.
-  private pick(): Worker | undefined {
+  // A job may name a preferred worker (the game's GPU_WORKER env): the least
+  // busy live worker with that name wins. If that worker is offline the job
+  // falls back to any live worker, so a party never breaks because one
+  // friend's PC is off.
+  private pick(preferredName?: string): Worker | undefined {
     const list = this.live();
     if (!list.length) return undefined;
+    const wanted = preferredName?.trim().toLowerCase();
+    const pool = wanted ? list.filter((w) => w.name.toLowerCase() === wanted) : [];
+    return this.leastBusy(pool.length ? pool : list);
+  }
+
+  private leastBusy(list: Worker[]): Worker {
     const start = this.cursor++ % list.length;
-    let best: Worker | undefined;
-    for (let i = 0; i < list.length; i++) {
+    let best = list[start];
+    for (let i = 1; i < list.length; i++) {
       const candidate = list[(start + i) % list.length];
-      if (!best || candidate.jobs.size < best.jobs.size) best = candidate;
+      if (candidate.jobs.size < best.jobs.size) best = candidate;
     }
     return best;
   }
