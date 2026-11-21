@@ -167,6 +167,53 @@ test('Vote phases have no timer: they end only when every online player has vote
   } finally { c.restore(); }
 });
 
+test('AI-invented words replace the banks when the words service answers', async () => {
+  const themes = ['Neon jungle', 'Breakfast world', 'Tiny Olympics', 'Pirate school', 'Cloud fishing', 'Robot garden'];
+  const f = fixture('sabotage');
+  const stub = global.fetch;
+  global.fetch = async (url, init) => (String(url).includes('/api/words') ? { json: async () => ({ items: themes }) } : stub(url, init));
+  try {
+    f.engine.refillWords();
+    await f.advance(0);
+    f.engine.start();
+    assert.ok(themes.includes(f.engine.snapshot().challenge), 'the round theme is AI-invented, not from the bank');
+    const first = f.engine.snapshot().challenge;
+    f.ids.forEach((id) => f.engine.prompt(id, `${id} dragon`));
+    await f.advance(900);
+    f.engine.skip();
+    f.ids.forEach((id) => f.engine.vote(id, f.ids[0]));
+    assert.equal(f.engine.snapshot().phase, 'reveal');
+    f.engine.skip(); f.engine.skip();
+    assert.equal(f.engine.snapshot().phase, 'write');
+    assert.equal(f.engine.snapshot().round, 2);
+    assert.ok(themes.includes(f.engine.snapshot().challenge), 'round 2 also uses an AI theme');
+    assert.notEqual(f.engine.snapshot().challenge, first, 'themes do not repeat inside a game');
+  } finally { global.fetch = stub; f.restore(); }
+});
+
+test('AI-invented draw subjects arrive with their own lookalikes for the guess choices', async () => {
+  const subjects = Array.from({ length: 24 }, (_, i) => ({ s: `gadget ${i}`, like: [`widget ${i}`, `gizmo ${i}`, `thingamajig ${i}`] }));
+  const f = fixture('draw');
+  const stub = global.fetch;
+  global.fetch = async (url, init) => (String(url).includes('/api/words') ? { json: async () => ({ items: subjects }) } : stub(url, init));
+  try {
+    f.engine.refillWords();
+    await f.advance(0);
+    f.engine.start();
+    const dealt = f.ids.map((id) => f.secret(id).word);
+    assert.ok(dealt.every((w) => subjects.some((x) => x.s === w)), 'every sketch subject is AI-invented');
+    f.ids.forEach((id) => f.engine.sketch(id, sketch));
+    await f.advance(900);
+    assert.equal(f.engine.snapshot().phase, 'guess');
+    const s = f.engine.snapshot();
+    const ownerId = f.owner(s.gallery[s.current]);
+    const entry = subjects.find((x) => x.s === f.secret(ownerId).word);
+    const expected = new Set([entry.s, ...entry.like]);
+    assert.equal(s.choices.length, 4);
+    assert.ok(s.choices.every((c) => expected.has(c)), 'guess options are the AI lookalikes of the AI subject');
+  } finally { global.fetch = stub; f.restore(); }
+});
+
 test('Sabotage deals a theme, the AI secretly recreates one random image, and the party votes Among Us-style', async () => {
   const f = fixture('sabotage');
   try {
