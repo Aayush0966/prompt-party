@@ -16,9 +16,7 @@ export const SCORES_MS = 9000;
 export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
 export const DISCUSS_MS = 30000;
-export const VOTE_MS = 20000;
 export const SABOTAGE_REVEAL_MS = 12000;
-export const COPY_VOTE_MS = 25000;
 export const COPY_REVEAL_MS = 15000;
 
 const SAVED_FIELDS = [
@@ -192,7 +190,6 @@ export class HostEngine {
       guess: () => this.toReveal(),
       reveal: () => this.afterReveal(),
       discuss: () => this.startVote(),
-      vote: () => this.resolveVote(),
       scores: () => this.afterScores(),
     };
     const advance = next[this.phase];
@@ -941,9 +938,11 @@ export class HostEngine {
       // target, makers hidden behind the pictures until the reveal.
       this.phase = 'vote';
       this.guesses = {};
-      this.duration = COPY_VOTE_MS;
-      this.endsAt = Date.now() + this.duration;
-      this.setTimer(this.duration, () => this.resolveVote());
+      // No vote timer: the phase ends when every online player has
+      // voted (checkProgress), or when the host skips it.
+      this.duration = 0;
+      this.endsAt = 0;
+      this.clearTimer();
       this.emit();
     } else this.startGuess(0);
   }
@@ -1012,9 +1011,11 @@ export class HostEngine {
     if (this.phase !== 'discuss') return;
     this.phase = 'vote';
     this.guesses = {};
-    this.duration = VOTE_MS;
-    this.endsAt = Date.now() + this.duration;
-    this.setTimer(this.duration, () => this.resolveVote());
+    // No vote timer: the phase ends when every online player has
+    // voted (checkProgress), or when the host skips it.
+    this.duration = 0;
+    this.endsAt = 0;
+    this.clearTimer();
     this.emit();
   }
 

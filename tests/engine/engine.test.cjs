@@ -103,6 +103,40 @@ test('Copy the Picture: a timed-out round fills in fallbacks, and a tied vote pa
   }
 });
 
+test('Vote phases have no timer: they end only when every online player has voted', async () => {
+  const s = fixture('sabotage');
+  try {
+    s.engine.start();
+    s.ids.forEach((id) => s.engine.prompt(id, `${id} dragon`));
+    await s.advance(900);
+    s.engine.skip();
+    assert.equal(s.engine.snapshot().phase, 'vote');
+    assert.equal(s.engine.snapshot().endsIn, 0, 'the vote snapshot carries no deadline');
+    assert.equal(s.engine.snapshot().duration, 0, 'the vote phase has no duration');
+    // Everyone but the last player votes; a long wait changes nothing.
+    s.ids.slice(0, -1).forEach((id) => s.engine.vote(id, s.ids[0]));
+    await s.advance(120000);
+    assert.equal(s.engine.snapshot().phase, 'vote', 'no timer can end the vote early');
+    s.engine.vote(s.ids[s.ids.length - 1], s.ids[0]);
+    assert.equal(s.engine.snapshot().phase, 'reveal', 'the last vote ends the phase at once');
+  } finally { s.restore(); }
+
+  const c = fixture('copy');
+  try {
+    c.engine.start();
+    await c.advance(100);
+    c.ids.forEach((id) => c.engine.prompt(id, `copy by ${id}`));
+    await c.advance(900);
+    assert.equal(c.engine.snapshot().phase, 'vote');
+    assert.equal(c.engine.snapshot().endsIn, 0, 'copy votes carry no deadline either');
+    c.ids.slice(0, -1).forEach((id) => c.engine.vote(id, c.ids[0]));
+    await c.advance(120000);
+    assert.equal(c.engine.snapshot().phase, 'vote');
+    c.engine.vote(c.ids[c.ids.length - 1], c.ids[0]);
+    assert.equal(c.engine.snapshot().phase, 'reveal');
+  } finally { c.restore(); }
+});
+
 test('Sabotage deals a theme, the AI secretly recreates one random image, and the party votes Among Us-style', async () => {
   const f = fixture('sabotage');
   try {
@@ -246,7 +280,9 @@ test('Impostor plays with two players, ties mean survival, and the impostor is r
     // player again, so the test only checks the round plays through with a
     // valid impostor.
     f.ids.forEach(id => f.engine.prompt(id, 'mystery'));
-    await f.advance(900); f.engine.skip(); await f.advance(20000);
+    await f.advance(900); f.engine.skip();
+    // No vote timer anymore: the round only resolves once everyone voted.
+    f.engine.vote('p0', 'p1'); f.engine.vote('p1', 'p0'); f.engine.vote('p2', 'p0');
     assert.ok(f.ids.includes(f.engine.snapshot().impostorResult.impostor));
   } finally { f.restore(); }
 });
@@ -282,13 +318,21 @@ test('Room limits reject a ninth player and require two before starting', () => 
   } finally { f.restore(); }
 });
 
-test('All new modes finish three rounds at their minimum and 8 players using only deadlines', async () => {
-  // Every mode's minimum is now 2 players.
+test('All new modes finish three rounds at their minimum and 8 players', async () => {
+  // Every mode's minimum is now 2 players. Timed phases run on their
+  // deadlines; vote phases have no timer, so the driver casts a vote
+  // for every player whenever a vote is open.
   for (const mode of ['copy', 'sabotage', 'draw', 'impostor']) for (const count of [2, 8]) {
     const f = fixture(mode, count);
     try {
       f.engine.start();
-      await f.advance(1000000);
+      for (let i = 0; i < 300 && f.engine.snapshot().phase !== 'final'; i++) {
+        const s = f.engine.snapshot();
+        if (s.phase === 'vote') {
+          const owners = [...new Set(Object.values(s.imageOwners))];
+          f.ids.forEach((id) => f.engine.vote(id, owners.find((o) => o !== id) ?? owners[0]));
+        } else await f.advance(70000);
+      }
       assert.equal(f.engine.snapshot().phase, 'final', `${mode}/${count} players`);
       assert.equal(f.engine.snapshot().round, 3);
       assert.ok(f.engine.snapshot().players.every(p => Number.isFinite(p.score)));
@@ -317,6 +361,10 @@ test('A mode ends cleanly if fewer than its minimum players remain at the next r
   try {
     // Minimum is 2 now, so two of the three must leave before the game ends early.
     f.engine.start(); f.engine.leave('p1'); f.engine.leave('p2'); await f.advance(200000);
+    // The vote has no timer: it waits for the one player still online.
+    assert.equal(f.engine.snapshot().phase, 'vote');
+    f.engine.vote('p0', Object.values(f.engine.snapshot().imageOwners)[0]);
+    await f.advance(60000);
     assert.equal(f.engine.snapshot().phase, 'final'); assert.equal(f.engine.snapshot().round, 1);
   } finally { f.restore(); }
 });
@@ -328,12 +376,18 @@ test('Every mode starts with two players and none starts with one', async () => 
     const one = fixture(mode, 1);
     try { one.engine.start(); assert.equal(one.engine.snapshot().phase, 'lobby', `${mode}/1 player must not start`); } finally { one.restore(); }
   }
-  // A two-player Copy game also plays through on deadlines alone:
-  // empty votes still resolve and the game reaches the final.
+  // A two-player Copy game also plays through to the end once both
+  // players vote each round (votes no longer resolve on a deadline).
   const copy = fixture('copy', 2);
   try {
     copy.engine.start();
-    await copy.advance(1000000);
+    for (let i = 0; i < 300 && copy.engine.snapshot().phase !== 'final'; i++) {
+      const s = copy.engine.snapshot();
+      if (s.phase === 'vote') {
+        const owners = [...new Set(Object.values(s.imageOwners))];
+        copy.ids.forEach((id) => copy.engine.vote(id, owners.find((o) => o !== id) ?? owners[0]));
+      } else await copy.advance(70000);
+    }
     assert.equal(copy.engine.snapshot().phase, 'final', 'copy/2 players finishes');
     assert.equal(copy.engine.snapshot().round, 3);
   } finally { copy.restore(); }

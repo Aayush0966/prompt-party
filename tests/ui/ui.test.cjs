@@ -147,7 +147,8 @@ test('App shell fits the viewport height and the page never scrolls', () => {
   const modes = require('../../lib/modes.ts');
   assert.ok(Object.values(modes.MIN_PLAYERS_BY_MODE).every((n) => n === 2), 'every mode starts with 2 players');
   const sabTimer = fs.readFileSync(path.join(root, 'components', 'Sabotage.tsx'), 'utf8');
-  assert.ok(sabTimer.includes('!r && <TimerRing'), 'sabotage shows its timer ring while discussing and voting, not at the reveal');
+  assert.ok(sabTimer.includes("s.phase === 'discuss' && <TimerRing"), 'sabotage shows its timer ring while discussing only: voting waits for everyone');
+  assert.equal(copySrc.split('<TimerRing').length - 1, 1, 'copy keeps a timer ring on the write screen only, never on the vote');
   assert.ok(!sabTimer.includes('chunk overflow-hidden p-2'), 'gallery cards never clip their own captions');
   const scoresSrc = fs.readFileSync(path.join(root, 'components', 'Scores.tsx'), 'utf8');
   assert.ok(!scoresSrc.includes('TimerRing'), 'scores is a waiting screen: no timer ring');

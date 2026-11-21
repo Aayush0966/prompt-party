@@ -258,12 +258,13 @@ structure, and confetti finish. Classic retains the rules and scoring above.
 - **The Impostor:** everyone privately receives one word; one random player gets
   a related but different word. Nobody is told their role. Write for 60 seconds,
   inspect all attributed images and discuss in party chat for 30 seconds, then
-  secretly vote for 20 seconds. A unique highest vote catches the impostor only
-  if it names them. Ties let the impostor survive; if nobody votes at all, no
-  one earns the impostor bonus. A successful team earns 200 each; a surviving
-  impostor earns 300. Roles rotate without repeats until everyone has been
-  impostor. Incomplete votes expire automatically. Rejoining players receive
-  their current secret again.
+  secretly vote. Voting has no timer in any mode: the vote ends when every
+  player still in the game has voted (the host can also skip it). A unique
+  highest vote catches the impostor only if it names them. Ties let the
+  impostor survive; if nobody votes at all, no one earns the impostor bonus.
+  A successful team earns 200 each; a surviving impostor earns 300. Roles
+  rotate without repeats until everyone has been impostor. Rejoining players
+  receive their current secret again.
 
 Sketches are sent as 384px JPEG inputs to Workers AI's
 `@cf/black-forest-labs/flux-2-klein-4b`, using multipart `input_image_0` uploads. When a friend GPU
