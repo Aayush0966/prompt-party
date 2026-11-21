@@ -23,9 +23,17 @@ player id) and join with the 4-letter code.
 | Variable | Needed for |
 | --- | --- |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Realtime rooms. Required. Find them in Supabase under Project settings, API. |
-| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Real images. Optional. The token needs the "Workers AI" permission. |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | AI-invented game words via a Workers AI text model. Optional. The token needs the "Workers AI" permission. |
 | `RELAY_URL`, `PARTY_ROOM_CODE` | Friend GPUs. Optional. See "Friend GPUs" below. |
 | `GPU_WORKER` | Name of the one friend GPU a deployment should prefer. Optional. See "Friend GPUs" below. |
+
+Round content — Sabotage themes, Copy target scenes, Impostor word pairs and
+Draw subjects (with lookalikes for the guess options) — is invented fresh by a
+text model through `/api/words`: Cloudflare Workers AI when configured, else
+the keyless Pollinations text API. The host fetches batches in the lobby and
+between rounds and passes along everything already used, so words do not
+repeat from game to game. The built-in banks in `lib/challenges.ts` and
+`lib/modes.ts` remain only as the fallback when no provider answers.
 
 `/api/generate` tries providers in this order and stops at the first real image:
 
