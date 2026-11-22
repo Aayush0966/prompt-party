@@ -265,6 +265,18 @@ structure, and confetti finish. Classic retains the rules and scoring above.
   A successful team earns 200 each; a surviving impostor earns 300. Roles
   rotate without repeats until everyone has been impostor. Rejoining players
   receive their current secret again.
+- **Guest Star:** the host picks a category in the lobby — Animals, Movies,
+  Memes, Food & Drink, Sports or Famous Places, each with 100+ drawable terms
+  in `lib/guest.ts`. Every player is dealt one term from the category (terms
+  never repeat within a host session) and draws it in 30 seconds; the AI
+  enhances each sketch into a clear, realistic image exactly as in Draw Bad.
+  Pictures are then shown one by one with a 60-second clock and **no multiple
+  choice**: players type their guesses, and matching ignores case, spacing
+  and punctuation. Wrong guesses are public. The answer hides behind dash
+  tiles up top; after 30 seconds a random letter is revealed in its real
+  slot, then one more every 5 seconds, always leaving at least one letter
+  hidden. Correct guesses earn 100–150 points (faster = more); a star nobody
+  names earns its maker 100.
 
 Sketches are sent as 384px JPEG inputs to Workers AI's
 `@cf/black-forest-labs/flux-2-klein-4b`, using multipart `input_image_0` uploads.

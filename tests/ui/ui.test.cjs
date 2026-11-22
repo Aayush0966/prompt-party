@@ -12,7 +12,7 @@ const { SAMPLE_SKETCH: sketch } = require('../support/fakes.cjs');
 
 test('Home/lobby selectors and every new phase render meaningful controls and reveals', async () => {
   const render = (name, g) => renderToStaticMarkup(React.createElement(require(`../../components/${name}.tsx`).default, { g }));
-  const api = f => ({ view: { state: f.engine.snapshot(), deadline: Date.now() + f.engine.snapshot().endsIn }, privateRound: f.secret('p0'), images: {}, mine: [], meId: 'p0', isHost: true, configured: true, busy: false, error: '', setMode() {}, submitPrompt() {}, sendDraft() {}, submitSketch() {}, submitSabotage() {}, submitGuess() {}, submitVote() {}, sendChat() {}, clearError() {}, skip() {} });
+  const api = f => ({ view: { state: f.engine.snapshot(), deadline: Date.now() + f.engine.snapshot().endsIn }, privateRound: f.secret('p0'), images: {}, mine: [], meId: 'p0', isHost: true, configured: true, busy: false, error: '', setMode() {}, setGuestCategory() {}, submitTextGuess() {}, submitPrompt() {}, sendDraft() {}, submitSketch() {}, submitSabotage() {}, submitGuess() {}, submitVote() {}, sendChat() {}, clearError() {}, skip() {} });
   const c = fixture('copy');
   try {
     c.engine.start();
@@ -481,5 +481,31 @@ test('The classic chain surface is gone: no albums in the snapshot and no album 
     assert.ok(!('albums' in s) && !('heldAlbums' in s), 'the snapshot carries no album state');
     assert.equal(typeof f.engine.selectAlbum, 'undefined', 'the engine has no album selection');
     assert.ok('copyResult' in s && 'targetImage' in s, 'the snapshot carries the copy state instead');
+  } finally { f.restore(); }
+});
+
+test('Guest Star lobby offers categories and the guess screen shows dashes, a typed-guess box and no MCQ', async () => {
+  const { fixture } = require('../support/engine-fixture.cjs');
+  const { SAMPLE_SKETCH } = require('../support/fakes.cjs');
+  const api = f => ({ view: { state: f.engine.snapshot(), deadline: Date.now() + f.engine.snapshot().endsIn }, privateRound: f.secret('p0'), images: {}, mine: [], meId: 'p0', isHost: true, configured: true, busy: false, error: '', setMode() {}, setGuestCategory() {}, submitTextGuess() {}, submitPrompt() {}, sendDraft() {}, submitSketch() {}, submitGuess() {}, submitVote() {}, sendChat() {}, clearError() {}, skip() {} });
+  const render = (name, g) => renderToStaticMarkup(React.createElement(require(`../../components/${name}.tsx`).default, { g }));
+  const f = fixture('guest');
+  try {
+    const lobbyHtml = render('Lobby', api(f));
+    assert.ok(lobbyHtml.includes('Guest Star'), 'lobby names the mode');
+    assert.ok(lobbyHtml.includes('Pick a category'), 'host picks a category in the lobby');
+    for (const name of ['Animals', 'Movies', 'Memes', 'Food &amp; Drink', 'Sports', 'Famous Places']) assert.ok(lobbyHtml.includes(name), `category ${name} is offered`);
+    f.engine.start();
+    f.ids.forEach(id => f.engine.sketch(id, SAMPLE_SKETCH));
+    await f.advance(900);
+    const html = render('Guest', api(f));
+    assert.ok(html.includes('Type your guess'), 'a typed-guess box, not multiple choice');
+    assert.ok(html.includes('guest-guess-input'), 'the guess input is rendered');
+    assert.ok(html.includes('_'), 'the answer starts hidden behind dashes');
+    assert.ok(html.includes('Letters appear as hints'), 'the hint rule is explained on screen');
+    const { GuestReveal } = require('../../components/Guest.tsx');
+    f.engine.skip();
+    const revealHtml = renderToStaticMarkup(React.createElement(GuestReveal, { g: api(f) }));
+    assert.ok(revealHtml.includes('The star was'), 'the reveal names the star');
   } finally { f.restore(); }
 });

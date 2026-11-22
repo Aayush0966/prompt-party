@@ -24,6 +24,8 @@ export interface GameApi {
   reconnecting: boolean;
   requestRoundDetails: () => void;
   setMode: (mode: GameMode) => void;
+  setGuestCategory: (key: string) => void;
+  submitTextGuess: (text: string) => void;
   submitSketch: (image: string) => void;
   submitVote: (target: string) => void;
   sendChat: (text: string) => void;
@@ -181,6 +183,7 @@ export function useGame(): GameApi {
     else if (m.t === 'chat') eng.chat(m.id, m.text);
     else if (m.t === 'vote') eng.vote(m.id, m.target);
     else if (m.t === 'guess') eng.guess(m.id, m.imgId, m.target, m.at);
+    else if (m.t === 'guess-text') eng.guessText(m.id, m.text, m.at);
     else if (m.t === 'leave') eng.leave(m.id);
   }, []);
 
@@ -453,6 +456,15 @@ export function useGame(): GameApi {
     },
     [sendToHost, view],
   );
+  const submitTextGuess = useCallback(
+    (text: string) => {
+      // Same client-side timing as submitGuess: the speed bonus is
+      // scored from when the player submitted, not message arrival.
+      const at = view ? Math.max(0, Math.min(view.state.duration, view.state.duration - (view.deadline - Date.now()))) : undefined;
+      sendToHost({ t: 'guess-text', id: idRef.current, text, at });
+    },
+    [sendToHost, view],
+  );
   const startGame = useCallback(() => engineRef.current?.start(), []);
   const skip = useCallback(() => engineRef.current?.skip(), []);
   const retryGeneration = useCallback(() => engineRef.current?.retryGeneration(), []);
@@ -595,6 +607,10 @@ export function useGame(): GameApi {
       engineRef.current?.setMode(mode);
       engineRef.current?.refillWords();
     },
+    setGuestCategory: (key) => {
+      engineRef.current?.setGuestCategory(key);
+    },
+    submitTextGuess,
     submitSketch: (image) => {
       // Sketches used to go out as one unchunked broadcast with no size
       // check: anything over the payload limit was silently dropped and the

@@ -1,6 +1,7 @@
 import type { GameMode, GameState, GenFailureKind, Phase, Player, PrivateRound, RevealData, RevealGuess } from './types';
 import { DRAW_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECTS, TWISTS, WORD_PAIRS, clearSubjectImagePrompt, similarSubjects } from './modes';
 import { COPY_TARGETS, SABOTAGE_THEMES } from './challenges';
+import { DEFAULT_GUEST_CATEGORY, GUEST_CATEGORY_KEYS, guestCategory } from './guest';
 import { shrinkImage } from './image';
 import { shuffle, sleep, uid } from './util';
 
@@ -18,13 +19,16 @@ export const MAX_PLAYERS = 8;
 export const DISCUSS_MS = 30000;
 export const SABOTAGE_REVEAL_MS = 12000;
 export const COPY_REVEAL_MS = 15000;
+export const GUEST_GUESS_MS = 60000;
+export const GUEST_HINT_START_MS = 30000;
+export const GUEST_HINT_STEP_MS = 5000;
 
 const SAVED_FIELDS = [
   'players', 'phase', 'mode', 'gameId', 'discussion', 'lastChat', 'secrets',
   'sketches', 'sabotagedOwner', 'sabotageTwist', 'sabotagePrompt', 'sabotageAiPrompt', 'sabotageResult', 'impostors', 'words', 'wordPairs', 'choices', 'nextMode',
   'impostorResult', 'copyTargets', 'targetPrompt', 'targetImageId', 'targetPending', 'copyResult', 'drafts', 'round', 'challenges',
   'endsAt', 'duration', 'rev', 'participants', 'prompts', 'submitted',
-  'gallery', 'images', 'creators', 'current', 'guesses', 'guessStart',
+  'gallery', 'images', 'creators', 'current', 'guesses', 'guessStart', 'guestCategory', 'guestRevealed', 'guestMisses',
   'reveal', 'roundStartScores', 'roundDelta', 'genDone', 'genTotal',
 ] as const;
 
@@ -105,6 +109,12 @@ export class HostEngine {
   private usedTargets = new Set<string>();
   private usedPairWords = new Set<string>();
   private usedSubjects = new Set<string>();
+  private guestCategory = DEFAULT_GUEST_CATEGORY;
+  private usedGuestTerms = new Set<string>();
+  private guestRevealed: number[] = [];
+  private guestMisses: { player: string; text: string }[] = [];
+  private hintTimers: ReturnType<typeof setTimeout>[] = [];
+  private hintToken = 0;
   private wordsBusy = false;
   private discussion: GameState['discussion'] = [];
   private lastChat: Record<string, number> = {};
@@ -205,7 +215,7 @@ export class HostEngine {
       return;
     }
     if (this.phase === 'write') {
-      if (this.mode === 'draw') {
+      if (this.mode === 'draw' || this.mode === 'guest') {
         Object.entries(this.sketches).forEach(([id, img]) => this.startPregen(id, DRAW_ENHANCE_PROMPT, img));
       } else if (this.mode === 'copy' || this.mode === 'impostor' || this.mode === 'sabotage') {
         this.submitted.forEach((id) => {
@@ -225,6 +235,7 @@ export class HostEngine {
     if (advance) {
       this.setTimer(this.phase === 'write' ? Math.max(0, this.endsAt + WRITE_GRACE_MS - Date.now()) : remaining, advance);
     }
+    if (this.phase === 'guess' && this.mode === 'guest') this.scheduleGuestHints();
     this.emit();
   }
 
@@ -249,6 +260,9 @@ export class HostEngine {
       copyResult: this.copyResult ? { ...this.copyResult, entries: this.copyResult.entries.map((e) => ({ ...e })), votes: { ...this.copyResult.votes } } : null,
       copyVotes: this.mode === 'copy' && this.phase === 'vote' ? Object.fromEntries(Object.entries(this.guesses).map(([id, g]) => [id, g.target])) : {},
       targetImage: this.mode === 'copy' && ['write', 'vote', 'reveal'].includes(this.phase) ? this.targetImageId : '',
+      guestCategory: this.guestCategory,
+      guestPattern: this.mode === 'guest' && this.phase === 'guess' ? this.guestPattern() : '',
+      guestMisses: this.mode === 'guest' && (this.phase === 'guess' || this.phase === 'reveal') ? this.guestMisses.map((m) => ({ ...m })) : [],
       code: this.o.code,
       hostId: this.o.hostId,
       phase: this.phase,
@@ -262,7 +276,9 @@ export class HostEngine {
             ? this.impostors.length > 1 ? 'Find the impostors' : 'Find the impostor'
             : this.mode === 'draw'
               ? 'Guess the secret subject'
-              : this.challenges[this.round - 1] ?? '',
+              : this.mode === 'guest'
+                ? `Guess the ${guestCategory(this.guestCategory).name} star`
+                : this.challenges[this.round - 1] ?? '',
       endsIn: this.endsAt ? Math.max(0, this.endsAt - Date.now()) : 0,
       duration: this.duration,
       submitted: [...this.submitted],
@@ -324,6 +340,7 @@ export class HostEngine {
     this.destroyed = true;
     this.genToken++;
     this.clearTimer();
+    this.clearGuestHints();
     this.imageCtrls.forEach((c) => c.abort());
     this.imageCtrls.clear();
     this.pregen.clear();
@@ -394,7 +411,7 @@ export class HostEngine {
   }
 
   setMode(mode: GameMode) {
-    if (!['copy', 'sabotage', 'draw', 'impostor'].includes(mode)) return;
+    if (!['copy', 'sabotage', 'draw', 'impostor', 'guest'].includes(mode)) return;
     if (this.phase === 'lobby') {
       this.mode = mode;
       this.emit();
@@ -423,12 +440,24 @@ export class HostEngine {
     // Every other phase is mid-round: ignore, the mode is locked in.
   }
 
+  // Guest Star category pick: changeable while the room is in the
+  // lobby (applies to the coming game) and on the final screen
+  // (applies to the next game; reset() keeps the category). Mid-round
+  // picks are ignored, exactly like mode picks.
+  setGuestCategory(key: string) {
+    if (!GUEST_CATEGORY_KEYS.includes(key)) return;
+    if (this.phase !== 'lobby' && this.phase !== 'final') return;
+    if (key === this.guestCategory) return;
+    this.guestCategory = key;
+    this.emit();
+  }
+
   private sendSecret(id: string) {
     if (this.secrets[id]) this.o.send({ t: 'private', to: id, data: this.secrets[id] });
   }
 
   sketch(id: string, image: string): boolean {
-    if (this.mode !== 'draw' || this.phase !== 'write' || !this.participants.includes(id) || this.submitted.includes(id)) return false;
+    if ((this.mode !== 'draw' && this.mode !== 'guest') || this.phase !== 'write' || !this.participants.includes(id) || this.submitted.includes(id)) return false;
     if (typeof image !== 'string' || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image)) return false;
     this.sketches[id] = image;
     this.prompts[id] = this.secrets[id].word!;
@@ -613,6 +642,9 @@ export class HostEngine {
     this.reveal = null;
     this.current = 0;
     this.guesses = {};
+    this.guestRevealed = [];
+    this.guestMisses = [];
+    this.clearGuestHints();
     this.roundDelta = {};
     this.genDone = 0;
     this.genTotal = 0;
@@ -657,10 +689,13 @@ export class HostEngine {
     } else if (this.mode === 'draw') {
       const subjects = this.takeSubjects(this.participants.length);
       this.participants.forEach((id, i) => (this.secrets[id] = { round: this.round, word: subjects[i] }));
+    } else if (this.mode === 'guest') {
+      const terms = this.takeGuestTerms(this.participants.length);
+      this.participants.forEach((id, i) => (this.secrets[id] = { round: this.round, word: terms[i] }));
     }
 
     this.participants.forEach((id) => this.sendSecret(id));
-    this.duration = this.mode === 'draw' ? DRAW_MS : WRITE_MS;
+    this.duration = this.mode === 'draw' || this.mode === 'guest' ? DRAW_MS : WRITE_MS;
     this.endsAt = Date.now() + this.duration;
     this.setTimer(this.duration + WRITE_GRACE_MS, () => this.afterWrite());
     this.emit();
@@ -744,12 +779,93 @@ export class HostEngine {
     return true;
   }
 
+  // Guest Star terms come from the chosen category's bank (100+
+  // terms each). Terms never repeat within a host session: the used
+  // set spans games, and only resets when the bank is exhausted.
+  private takeGuestTerms(n: number): string[] {
+    const cat = guestCategory(this.guestCategory);
+    let pool = cat.terms.filter((t) => !this.usedGuestTerms.has(`${cat.key}:${t.toLowerCase()}`));
+    if (pool.length < n) {
+      cat.terms.forEach((t) => this.usedGuestTerms.delete(`${cat.key}:${t.toLowerCase()}`));
+      pool = [...cat.terms];
+    }
+    const picked = shuffle(pool).slice(0, n);
+    picked.forEach((t) => this.usedGuestTerms.add(`${cat.key}:${t.toLowerCase()}`));
+    return picked;
+  }
+
+  // The answer as the room sees it during a Guest Star guess: one
+  // slot per letter, spaces kept, unrevealed letters as '_'.
+  private guestPattern(): string {
+    const g = this.gallery[this.current];
+    if (!g || !g.subject) return '';
+    return [...g.subject].map((ch, i) => (!/[a-z0-9]/i.test(ch) ? ch : this.guestRevealed.includes(i) ? ch : '_')).join('');
+  }
+
+  private clearGuestHints() {
+    this.hintToken++;
+    this.hintTimers.forEach(clearTimeout);
+    this.hintTimers = [];
+  }
+
+  // Letter hints: the first random letter appears once 30 seconds
+  // have elapsed, then one more every 5 seconds. At least one letter
+  // always stays hidden, so the dashes never give the answer away.
+  private scheduleGuestHints() {
+    this.clearGuestHints();
+    if (this.mode !== 'guest' || this.phase !== 'guess') return;
+    const token = this.hintToken;
+    const elapsed = Date.now() - this.guessStart;
+    for (let at = GUEST_HINT_START_MS; at < GUEST_GUESS_MS; at += GUEST_HINT_STEP_MS) {
+      const delay = at - elapsed;
+      if (delay <= 0) continue;
+      this.hintTimers.push(setTimeout(() => {
+        if (this.destroyed || token !== this.hintToken) return;
+        this.revealGuestLetter();
+      }, delay));
+    }
+  }
+
+  private revealGuestLetter() {
+    if (this.mode !== 'guest' || this.phase !== 'guess') return;
+    const g = this.gallery[this.current];
+    if (!g || !g.subject) return;
+    const letters = [...g.subject].map((ch, i) => (/[a-z0-9]/i.test(ch) ? i : -1)).filter((i) => i >= 0);
+    const hidden = letters.filter((i) => !this.guestRevealed.includes(i));
+    if (hidden.length <= 1) return;
+    this.guestRevealed.push(hidden[Math.floor(Math.random() * hidden.length)]);
+    this.emit();
+  }
+
+  // A typed guess in Guest Star. Correct (case/space/punctuation
+  // insensitive) locks the player in with the usual speed bonus;
+  // wrong guesses are public — the room sees every miss.
+  guessText(id: string, rawText: string, at?: number): boolean {
+    if (this.mode !== 'guest' || this.phase !== 'guess') return false;
+    const g = this.gallery[this.current];
+    if (!g || g.owner === id || this.guesses[id] || !this.participants.includes(id)) return false;
+    const norm = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const text = String(rawText || '').trim().slice(0, 60);
+    if (!text) return false;
+    if (norm(text) === norm(g.subject || '')) {
+      const elapsed = typeof at === 'number' && at >= 0 && at <= GUEST_GUESS_MS ? at : Date.now() - this.guessStart;
+      this.guesses[id] = { target: g.subject!, at: elapsed };
+      this.emit();
+      this.checkProgress();
+      return true;
+    }
+    this.guestMisses = [...this.guestMisses, { player: id, text }].slice(-40);
+    this.emit();
+    return true;
+  }
+
   // Asks the game server for AI-invented round content for the current
   // mode (themes / targets / pairs / subjects) and queues it. Called by
   // the client hook in the lobby and between rounds; safe to call any
   // time — it no-ops while a fetch is in flight or the queue is full,
   // and any failure simply leaves the built-in banks in charge.
   refillWords() {
+    if (this.mode === 'guest') return; // Guest Star deals from its category banks, not the AI word queues.
     if (this.wordsBusy || this.destroyed) return;
     const kind = this.mode === 'sabotage' ? 'themes' : this.mode === 'copy' ? 'targets' : this.mode === 'impostor' ? 'pairs' : 'subjects';
     const have =
@@ -999,7 +1115,7 @@ export class HostEngine {
             auto: false,
           };
         }
-        if (this.mode === 'draw') {
+        if (this.mode === 'draw' || this.mode === 'guest') {
           const anySketched = this.participants.some((p) => this.sketches[p]);
           if (!this.sketches[id] && anySketched) return null;
           const subject = this.secrets[id].word;
@@ -1134,10 +1250,17 @@ export class HostEngine {
     this.choices = this.mode === 'draw' ? shuffle([subject, ...(aiLike && aiLike.length >= 3 ? aiLike.slice(0, 3) : similarSubjects(subject, 3))]) : [];
     this.guesses = {};
     this.reveal = null;
+    this.guestRevealed = [];
+    this.guestMisses = [];
     this.guessStart = Date.now();
-    this.duration = GUESS_MS;
-    this.endsAt = this.guessStart + GUESS_MS;
-    this.setTimer(GUESS_MS, () => this.toReveal());
+    // Guest Star guesses are typed, not picked: a full minute per
+    // picture, with letter hints landing along the way (see
+    // scheduleGuestHints). Draw Bad keeps its 15-second MCQ clock.
+    const windowMs = this.mode === 'guest' ? GUEST_GUESS_MS : GUESS_MS;
+    this.duration = windowMs;
+    this.endsAt = this.guessStart + windowMs;
+    this.setTimer(windowMs, () => this.toReveal());
+    if (this.mode === 'guest') this.scheduleGuestHints();
     this.emit();
     this.checkProgress();
   }
@@ -1145,6 +1268,7 @@ export class HostEngine {
   private toReveal() {
     if (this.phase !== 'guess') return;
     this.clearTimer();
+    this.clearGuestHints();
     this.revealTimerArmed = false;
     const g = this.gallery[this.current];
     if (!g) {
@@ -1156,9 +1280,9 @@ export class HostEngine {
     const list: RevealGuess[] = guessers.map((p) => {
       const gu = this.guesses[p.id];
       if (!gu) return { pid: p.id, target: '', correct: false, points: 0 };
-      const correct = gu.target === (this.mode === 'draw' ? g.subject : g.owner);
+      const correct = gu.target === (this.mode === 'draw' || this.mode === 'guest' ? g.subject : g.owner);
       let points = 0;
-      if (correct) points = 100 + Math.round(50 * Math.max(0, 1 - gu.at / GUESS_MS));
+      if (correct) points = 100 + Math.round(50 * Math.max(0, 1 - gu.at / (this.mode === 'guest' ? GUEST_GUESS_MS : GUESS_MS)));
       else fooled++;
       return { pid: p.id, target: gu.target, correct, points };
     });
