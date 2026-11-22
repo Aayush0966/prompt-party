@@ -861,8 +861,91 @@ test('Guest Star banks hold 100+ drawable terms per category with no repeats', (
   const { GUEST_CATEGORIES } = require('../../lib/guest.ts');
   assert.ok(GUEST_CATEGORIES.length >= 5, 'several categories to pick from');
   for (const c of GUEST_CATEGORIES) {
-    assert.ok(c.terms.length >= 100, `${c.name} has ${c.terms.length} terms`);
+    if (c.key === 'memes') {
+      assert.equal(c.terms.length, 20, 'Memes keeps only the 20 most popular');
+    } else {
+      assert.ok(c.terms.length >= 100, `${c.name} has ${c.terms.length} terms`);
+    }
     const low = c.terms.map((t) => t.toLowerCase());
     assert.equal(new Set(low).size, low.length, `${c.name} has no duplicate terms`);
   }
+  // Every meme carries a web reference picture for its painter, and
+  // no other category does.
+  const memes = GUEST_CATEGORIES.find((c) => c.key === 'memes');
+  for (const t of memes.terms) assert.ok(/^https:\/\//.test(memes.refs?.[t] ?? ''), `${t} has a reference image`);
+  for (const c of GUEST_CATEGORIES.filter((x) => x.key !== 'memes')) assert.equal(c.refs, undefined, `${c.name} has no reference images`);
+});
+
+test('Guest Star deals the web reference picture with meme terms only', () => {
+  const f = fixture('guest');
+  try {
+    const { GUEST_CATEGORIES } = require('../../lib/guest.ts');
+    const memes = GUEST_CATEGORIES.find((c) => c.key === 'memes');
+    f.engine.setGuestCategory('memes');
+    f.engine.start();
+    for (const id of f.ids) {
+      const sec = f.secret(id);
+      assert.equal(sec.ref, memes.refs[sec.word], 'the painter privately receives the reference for their meme');
+    }
+  } finally { f.restore(); }
+  const g = fixture('guest');
+  try {
+    g.engine.start();
+    for (const id of g.ids) assert.equal(g.secret(id).ref, undefined, 'animal terms carry no reference');
+  } finally { g.restore(); }
+});
+
+test('Guest Star generation asks for lookalikes, not exact depictions', async () => {
+  const f = fixture('guest');
+  try {
+    const { GUEST_ENHANCE_PROMPT } = require('../../lib/modes.ts');
+    f.engine.start();
+    f.ids.forEach((id) => f.engine.sketch(id, sketch));
+    await f.advance(900);
+    assert.ok(f.requests.length >= 3, 'every sketch was sent for generation');
+    assert.ok(f.requests.every((r) => r.prompt === GUEST_ENHANCE_PROMPT), 'sketch jobs use the loose lookalike prompt, never the clear one');
+  } finally { f.restore(); }
+  const g = fixture('guest');
+  try {
+    const { clearSubjectImagePrompt } = require('../../lib/modes.ts');
+    g.engine.start();
+    const terms = g.ids.map((id) => g.secret(id).word);
+    await g.advance(40000); // nobody draws: after the write clock + grace, fallback jobs generate from the terms
+    const prompts = g.requests.map((r) => r.prompt);
+    assert.ok(prompts.length >= 3, 'fallback jobs ran');
+    for (const t of terms) assert.ok(!prompts.includes(clearSubjectImagePrompt(t)), `no exact-depiction prompt for ${t}`);
+    assert.ok(prompts.some((p) => terms.some((t) => p.includes(t))), 'fallback prompts still relate to the dealt terms');
+  } finally { g.restore(); }
+});
+
+test('Guest Star nudges only the guesser when a guess is nearly right', async () => {
+  const f = fixture('guest');
+  try {
+    f.engine.start();
+    f.ids.forEach((id) => f.engine.sketch(id, sketch));
+    await f.advance(900);
+    const s = f.engine.snapshot();
+    const owner = f.owner(s.gallery[0]);
+    const term = f.secret(owner).word;
+    const guessers = f.ids.filter((id) => id !== owner);
+    const closeText = term.replace(/.$/, (c) => (c.toLowerCase() === 'x' ? 'z' : 'x'));
+    f.engine.guessText(guessers[0], 'qqqqqq');
+    assert.ok(!f.messages.some((m) => m.t === 'close'), 'a far-off guess earns no nudge');
+    f.engine.guessText(guessers[0], closeText);
+    const nudges = f.messages.filter((m) => m.t === 'close');
+    assert.equal(nudges.length, 1, 'a nearly-right guess earns exactly one nudge');
+    assert.equal(nudges[0].to, guessers[0], 'the nudge goes to the guesser only');
+    assert.equal(nudges[0].text, closeText);
+    assert.ok(!f.engine.snapshot().guessed.includes(guessers[0]), 'a close guess still does not count as correct');
+  } finally { f.restore(); }
+});
+
+test('isCloseGuestGuess spots near misses and ignores wild ones', () => {
+  const { isCloseGuestGuess } = require('../../lib/guest.ts');
+  assert.equal(isCloseGuestGuess('tigr', 'Tiger'), true);
+  assert.equal(isCloseGuestGuess('Tigers', 'tiger'), true);
+  assert.equal(isCloseGuestGuess('Hide the Pain Harld', 'Hide the Pain Harold'), true);
+  assert.equal(isCloseGuestGuess('cat', 'Dog'), false);
+  assert.equal(isCloseGuestGuess('harold', 'Hide the Pain Harold'), false, 'one word of a long name is not close');
+  assert.equal(isCloseGuestGuess('banana', 'Tiger'), false);
 });

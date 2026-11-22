@@ -40,7 +40,7 @@ function RoundReveal({ g }: { g: GameApi }) {
 
       <MiniBoard players={s.players} meId={g.meId} />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+      <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
       <div className="grid gap-4 px-4 sm:grid-cols-2 sm:items-start">
         <div className="chunk mx-auto w-[min(100%,36dvh)] -rotate-1 animate-pop p-2 sm:w-full">
           {img && !imgError ? (

@@ -80,7 +80,7 @@ function CopyWrite({ g }: { g: GameApi }) {
         <TimerRing deadline={deadline} duration={s.duration} />
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto lg:flex-row lg:items-start lg:gap-6 lg:overflow-visible">
+      <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto lg:flex-row lg:items-start lg:gap-6 lg:overflow-visible">
         <div className="mx-auto w-[min(100%,36dvh)] shrink-0 lg:w-[min(100%,44dvh)]">
           <TargetCard g={g} caption="🎯 Copy this picture" />
         </div>
@@ -261,7 +261,7 @@ function CopyReveal({ g }: { g: GameApi }) {
         )}
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto lg:flex-row lg:items-start lg:gap-6 lg:overflow-visible">
+      <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto lg:flex-row lg:items-start lg:gap-6 lg:overflow-visible">
         <div className="mx-auto flex w-[min(100%,34dvh)] shrink-0 flex-col gap-3 lg:w-[300px]">
           <TargetCard g={g} caption="🎯 The target" />
           {winnerEntry && (

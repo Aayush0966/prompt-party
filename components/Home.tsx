@@ -28,17 +28,17 @@ export default function Home({ g }: { g: GameApi }) {
   const steps = mode === 'copy' ? ['Study the target picture', 'Write a prompt to copy it', 'Vote for the best match'] : mode === 'draw' ? ['Draw a doodle', 'AI makes it clear', 'Guess the subject'] : mode === 'sabotage' ? ['Write to the theme', 'AI sabotages one image', 'Discuss & vote it out'] : mode === 'guest' ? ['Pick a category', 'Draw your star', 'Type the guess as letters reveal'] : ['Get a secret word', 'Make AI art', 'Find the impostor'];
 
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col overflow-y-auto px-4 py-2 sm:px-8 sm:py-3">
+    <div className="no-scrollbar mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col overflow-y-auto px-4 py-2 sm:px-8 sm:py-3">
       <div className="m-auto flex w-full flex-col gap-2">
-      <header className="relative flex flex-col items-center gap-3 text-center">
+      <header className="relative flex flex-col items-center gap-2 text-center">
         <span className="pointer-events-none absolute left-0 top-4 hidden -rotate-12 animate-floaty lg:block" aria-hidden><Avatar index={0} size={76} /></span>
         <span className="pointer-events-none absolute right-0 top-4 hidden rotate-12 animate-floaty lg:block" aria-hidden><Avatar index={2} size={76} /></span>
         <p className="rounded-full border-[3px] border-ink bg-white px-4 py-1 text-xs font-extrabold uppercase tracking-widest shadow-chunk-sm">Your friends. Questionable art.</p>
-        <h1 className="flex flex-wrap justify-center gap-x-5 font-display text-[clamp(2.4rem,9vh,6rem)] leading-[.95]" aria-label="Prompt Party" style={{ WebkitTextStroke: '7px #17141F', paintOrder: 'stroke fill', textShadow: '0 6px 0 #17141F' }}>
+        <h1 className="flex flex-wrap justify-center gap-x-5 font-display text-[clamp(2.2rem,8vh,5.25rem)] leading-[.95]" aria-label="Prompt Party" style={{ WebkitTextStroke: '7px #17141F', paintOrder: 'stroke fill', textShadow: '0 6px 0 #17141F' }}>
           <span className="-rotate-3 text-white">Prompt</span><span className="rotate-2 text-sun">Party</span>
         </h1>
         <p className="max-w-lg text-base font-bold sm:text-lg">Make ridiculous AI art. Blame your friends. Play again.</p>
-        <div className="flex flex-wrap justify-center gap-x-5 gap-y-1 text-sm font-extrabold"><span>👥 2–8 players</span><span>🏆 3 rounds</span><span>✨ No accounts</span></div>
+        <div className="flex flex-wrap justify-center gap-x-5 gap-y-1 text-sm font-extrabold [@media(max-height:800px)]:hidden"><span>👥 2–8 players</span><span>🏆 3 rounds</span><span>✨ No accounts</span></div>
       </header>
 
       {!g.configured && <p className="chunk border-tomato p-4 font-bold" role="alert">This party is offline right now — try again in a bit.</p>}
@@ -51,10 +51,10 @@ export default function Home({ g }: { g: GameApi }) {
 
       {g.error && <p role="alert" className="chunk animate-shake border-tomato bg-white p-4 font-bold">{g.error}</p>}
 
-      <div className="grid shrink-0 auto-rows-max items-start gap-4 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+      <div className="grid shrink-0 auto-rows-max items-start gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <section className="chunk flex min-w-0 flex-col gap-3 p-3 sm:p-4" aria-labelledby="host-title">
           <header className="flex items-center gap-3"><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-[3px] border-ink bg-sun text-2xl" aria-hidden>👑</span><div><h2 id="host-title" className="font-display text-3xl">Host a party</h2><p className="text-sm font-bold text-ink/65">You pick the mode. Friends bring the chaos.</p></div></header>
-          <ModeSelect value={mode} onChange={setMode} hideRules />
+          <ModeSelect value={mode} onChange={setMode} hideRules compact />
           <Button tone="sun" disabled={!nameOk || g.busy} onClick={create} className="w-full">{g.busy && action === 'host' ? 'Creating your room…' : 'Create a room →'}</Button>
           {!nameOk && <p className="mt-1 text-center text-xs font-bold text-ink/65">Enter your nickname above to get started.</p>}
         </section>
@@ -74,7 +74,7 @@ export default function Home({ g }: { g: GameApi }) {
           </section>
         </aside>
       </div>
-      <p className="text-center text-[11px] font-bold text-ink/65">One device each. One very questionable masterpiece at a time.</p>
+      <p className="text-center text-[11px] font-bold text-ink/65 [@media(max-height:800px)]:hidden">One device each. One very questionable masterpiece at a time.</p>
       </div>
     </div>
   );

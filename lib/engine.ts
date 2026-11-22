@@ -1,7 +1,7 @@
 import type { GameMode, GameState, GenFailureKind, Phase, Player, PrivateRound, RevealData, RevealGuess } from './types';
-import { DRAW_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECTS, TWISTS, WORD_PAIRS, clearSubjectImagePrompt, similarSubjects } from './modes';
+import { DRAW_ENHANCE_PROMPT, GUEST_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECTS, TWISTS, WORD_PAIRS, clearSubjectImagePrompt, guestImagePrompt, similarSubjects } from './modes';
 import { COPY_TARGETS, SABOTAGE_THEMES } from './challenges';
-import { DEFAULT_GUEST_CATEGORY, GUEST_CATEGORY_KEYS, guestCategory } from './guest';
+import { DEFAULT_GUEST_CATEGORY, GUEST_CATEGORY_KEYS, guestCategory, isCloseGuestGuess } from './guest';
 import { shrinkImage } from './image';
 import { shuffle, sleep, uid } from './util';
 
@@ -216,7 +216,7 @@ export class HostEngine {
     }
     if (this.phase === 'write') {
       if (this.mode === 'draw' || this.mode === 'guest') {
-        Object.entries(this.sketches).forEach(([id, img]) => this.startPregen(id, DRAW_ENHANCE_PROMPT, img));
+        Object.entries(this.sketches).forEach(([id, img]) => this.startPregen(id, this.mode === 'guest' ? GUEST_ENHANCE_PROMPT : DRAW_ENHANCE_PROMPT, img));
       } else if (this.mode === 'copy' || this.mode === 'impostor' || this.mode === 'sabotage') {
         this.submitted.forEach((id) => {
           if (!this.prompts[id]) return;
@@ -462,7 +462,7 @@ export class HostEngine {
     this.sketches[id] = image;
     this.prompts[id] = this.secrets[id].word!;
     this.submitted.push(id);
-    this.startPregen(id, DRAW_ENHANCE_PROMPT, image);
+    this.startPregen(id, this.mode === 'guest' ? GUEST_ENHANCE_PROMPT : DRAW_ENHANCE_PROMPT, image);
     this.emit();
     this.checkProgress();
     return true;
@@ -691,7 +691,11 @@ export class HostEngine {
       this.participants.forEach((id, i) => (this.secrets[id] = { round: this.round, word: subjects[i] }));
     } else if (this.mode === 'guest') {
       const terms = this.takeGuestTerms(this.participants.length);
-      this.participants.forEach((id, i) => (this.secrets[id] = { round: this.round, word: terms[i] }));
+      const refs = guestCategory(this.guestCategory).refs;
+      this.participants.forEach((id, i) => {
+        const ref = refs?.[terms[i]];
+        this.secrets[id] = { round: this.round, word: terms[i], ...(ref ? { ref } : {}) };
+      });
     }
 
     this.participants.forEach((id) => this.sendSecret(id));
@@ -855,6 +859,10 @@ export class HostEngine {
       return true;
     }
     this.guestMisses = [...this.guestMisses, { player: id, text }].slice(-40);
+    // A NEARLY-right guess earns the guesser — and only the guesser —
+    // a private "close" nudge, so they know to keep pushing. The miss
+    // itself stays public like every other wrong guess.
+    if (isCloseGuestGuess(text, g.subject || '')) this.o.send({ t: 'close', to: id, text, round: this.round, current: this.current });
     this.emit();
     return true;
   }
@@ -1057,6 +1065,9 @@ export class HostEngine {
   private buildJobPrompt(j: { prompt: string; aiPrompt?: string; sketch?: string; subject?: string }): string {
     if (j.aiPrompt) return j.aiPrompt;
     if (j.subject) {
+      // Guest Star pictures are deliberately lookalikes, not exact
+      // depictions (see modes.ts) — every other draw mode stays clear.
+      if (this.mode === 'guest') return j.sketch ? GUEST_ENHANCE_PROMPT : guestImagePrompt(j.subject);
       return j.sketch
         ? DRAW_ENHANCE_PROMPT
         : clearSubjectImagePrompt(j.subject);

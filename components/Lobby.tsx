@@ -51,15 +51,16 @@ export default function Lobby({ g }: { g: GameApi }) {
           column — room code + mode picker on the left, the seats beside
           them, so nothing has to squeeze or scroll on a desktop. On small
           screens it stacks and only the seat grid scrolls internally. */}
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto lg:flex-row lg:gap-8 lg:overflow-visible">
-        <div className="flex shrink-0 flex-col gap-4 lg:w-[380px]">
-          <section className="flex flex-col items-center gap-3 text-center lg:items-start lg:text-left">
-            <p className="text-lg font-extrabold">Room code</p>
-            <div className="flex gap-2.5" aria-label={`Room code ${s.code.split('').join(' ')}`}>
+      <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto lg:flex-row lg:gap-8 lg:overflow-visible">
+        <div className="no-scrollbar flex shrink-0 flex-col gap-2 lg:min-h-0 lg:w-[380px] lg:overflow-y-auto lg:pr-1">
+          <section className="flex flex-col items-center gap-2 text-center lg:items-start lg:text-left">
+            <p className="text-base font-extrabold">Room code</p>
+            <div className="flex w-full flex-wrap items-end justify-center gap-2 lg:justify-start">
+            <div className="flex gap-2" aria-label={`Room code ${s.code.split('').join(' ')}`}>
               {s.code.split('').map((ch, i) => (
                 <span
                   key={i}
-                  className={`chunk flex h-14 w-12 animate-pop items-center justify-center font-display text-4xl sm:h-[72px] sm:w-14 sm:text-5xl ${TILE_COLORS[i]} ${TILE_ROT[i]}`}
+                  className={`chunk flex h-12 w-11 animate-pop items-center justify-center font-display text-3xl ${TILE_COLORS[i]} ${TILE_ROT[i]}`}
                   style={{ animationDelay: `${i * 90}ms` }}
                 >
                   {ch}
@@ -69,15 +70,16 @@ export default function Lobby({ g }: { g: GameApi }) {
             <Button small tone="white" onClick={copy}>
               {copied ? 'Link copied' : 'Copy invite link'}
             </Button>
+            </div>
           </section>
 
-          <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} hideRules />
-          {s.mode === 'guest' && <GuestCategoryPicker g={g} />}
+          <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} hideRules compact layout="rows" />
+          {s.mode === 'guest' && <GuestCategoryPicker g={g} compact />}
         </div>
 
         <section className="flex flex-col gap-3 lg:min-h-0 lg:flex-1" aria-label="Players">
           <h2 className="font-display text-2xl">Players</h2>
-          <ul className="grid grid-cols-2 content-start gap-3 sm:grid-cols-4 lg:min-h-0 lg:grid-cols-3 lg:overflow-y-auto xl:grid-cols-4">
+          <ul className="no-scrollbar grid grid-cols-2 content-start gap-3 sm:grid-cols-4 lg:min-h-0 lg:grid-cols-3 lg:overflow-y-auto xl:grid-cols-4">
             {Array.from({ length: 8 }, (_, i) => {
               const p = s.players[i];
               return p ? (

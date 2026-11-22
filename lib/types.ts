@@ -1,7 +1,7 @@
 export type GameMode = 'copy' | 'sabotage' | 'draw' | 'impostor' | 'guest';
 /** The secret a player is dealt for the round. In The Impostor, `partner` is
     the other impostor's id — only set for impostors, only in games with two. */
-export interface PrivateRound { round: number; word?: string; partner?: string }
+export interface PrivateRound { round: number; word?: string; partner?: string; /** Guest Star Memes only: web reference picture for the painter, never AI-generated. */ ref?: string }
 
 // Why image generation failed, when it failed: the daily free allocation is
 // used up ('limit-reached'), or the provider is down ('ai-unavailable').

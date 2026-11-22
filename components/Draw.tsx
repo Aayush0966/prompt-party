@@ -17,6 +17,7 @@ export default function Draw({ g }: { g: GameApi }) {
   const drawing = useRef(false);
   const sent = useRef(false);
   const [locked, setLocked] = useState(false);
+  const [refOk, setRefOk] = useState(true);
   const [color, setColor] = useState('#17141F');
   const [eraser, setEraser] = useState(false);
   const [size, setSize] = useState(7);
@@ -88,8 +89,14 @@ export default function Draw({ g }: { g: GameApi }) {
   };
   return <div className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3 lg:max-w-6xl">
     <header className="flex items-center justify-between"><RoundPips round={s.round} total={s.totalRounds} /><TimerRing deadline={g.view!.deadline} duration={s.duration} /></header>
-    <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:gap-x-6 lg:overflow-visible">
-    <section className="chunk p-4 text-center lg:col-start-1 lg:row-start-1"><p className="font-bold">Your secret drawing challenge</p><h1 className="font-display text-4xl">{g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving subject…'}</h1><p className="font-bold">30 seconds. Draw your subject clearly. No letters!</p></section>
+    <div className="no-scrollbar grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:gap-x-6 lg:overflow-visible">
+    <section className="chunk p-4 text-center lg:col-start-1 lg:row-start-1"><p className="font-bold">Your secret drawing challenge</p><h1 className="font-display text-4xl">{g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving subject…'}</h1><p className="font-bold">30 seconds. Draw your subject clearly. No letters!</p>{g.privateRound?.round === s.round && g.privateRound.ref && refOk && (
+      <figure className="mt-3">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={g.privateRound.ref} alt="Reference picture of your meme — copy it" referrerPolicy="no-referrer" onError={() => setRefOk(false)} className="mx-auto max-h-28 w-auto max-w-full rounded-xl border-[3px] border-ink bg-white object-contain lg:max-h-48" />
+        <figcaption className="pt-1.5 text-sm font-bold text-ink/70">Reference — copy this picture!</figcaption>
+      </figure>
+    )}</section>
     <div className="flex items-start justify-center lg:col-start-2 lg:row-span-2 lg:row-start-1">
     <canvas ref={canvas} width={BACKING} height={BACKING} aria-label="Drawing canvas. Drag to draw your secret subject." className="chunk mx-auto aspect-square w-[min(100%,384px,44dvh)] touch-none bg-white lg:w-[min(100%,58dvh)]" onPointerDown={e => {
       if (done || !restored.current || now >= g.view!.deadline) return;
