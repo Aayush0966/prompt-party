@@ -11,14 +11,21 @@ export default function Impostor({ g }: { g: GameApi }) {
   const r = s.impostorResult;
   const player = (id: string) => s.players.find(p => p.id === id);
   const voting = s.phase === 'vote' && !r;
+  // The room knows how many impostors it is hunting; the identities stay
+  // secret until the reveal. One impostor reads exactly as before.
+  const plural = (r ? r.impostors.length : s.impostorCount) > 1;
+  const title = r ? r.caught ? plural ? 'Impostors caught!' : 'Impostor caught!' : plural ? 'Impostors escaped!' : 'Impostor escaped!' : s.phase === 'discuss' ? 'Spot the odd word' : plural ? 'Vote out the impostors' : 'Vote out the impostor';
+  const word = g.privateRound?.round === s.round ? g.privateRound.word : null;
+  const partnerName = word && g.privateRound?.partner ? player(g.privateRound.partner)?.name : undefined;
+  const impostorNames = r ? r.impostors.map((id) => player(id)?.name).filter(Boolean).join(' and ') : '';
   useEffect(() => {
     const el = chatRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [s.discussion.length]);
   return <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3">
-    <header className="flex items-center justify-between gap-3"><h1 className="font-display text-4xl">{r ? r.caught ? 'Impostor caught!' : 'Impostor escaped!' : s.phase === 'discuss' ? 'Spot the odd word' : 'Vote out the impostor'}</h1>{!r && s.phase === 'discuss' && <TimerRing deadline={g.view!.deadline} duration={s.duration} />}</header>
+    <header className="flex items-center justify-between gap-3"><h1 className="font-display text-4xl">{title}</h1>{!r && s.phase === 'discuss' && <TimerRing deadline={g.view!.deadline} duration={s.duration} />}</header>
     <MiniBoard players={s.players} meId={g.meId} />
-    {r ? <section className="chunk bg-sun p-4 text-center"><p className="text-xl font-extrabold">{player(r.impostor)?.name} was the impostor: “{r.otherWord}”</p><p className="font-bold">Everyone else had “{r.word}”. {r.eliminated ? `${player(r.eliminated)?.name} received the most votes.` : 'The vote was tied or nobody voted.'}</p><p className="font-bold">{r.caught ? 'Team wins! +200 each.' : 'Impostor wins! +300.'}</p></section> : <p className="chunk inline-flex items-center gap-2 self-start bg-sun px-4 py-2 font-display text-xl">🔤 Your word: {g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving…'}</p>}
+    {r ? <section className="chunk bg-sun p-4 text-center"><p className="text-xl font-extrabold">{impostorNames} {plural ? 'were the impostors' : 'was the impostor'}: “{r.otherWord}”</p><p className="font-bold">Everyone else had “{r.word}”. {r.eliminated ? `${player(r.eliminated)?.name} received the most votes.` : 'The vote was tied or nobody voted.'}</p><p className="font-bold">{r.caught ? 'Team wins! +200 each.' : plural ? 'Impostors win! +300 each.' : 'Impostor wins! +300.'}</p></section> : <p className="chunk inline-flex items-center gap-2 self-start bg-sun px-4 py-2 font-display text-xl">🔤 Your word: {word ?? 'Receiving…'}{partnerName ? ` · Your fellow impostor is ${partnerName}` : ''}</p>}
     {/* Each picture is labelled with its maker from discussion onward: the
         discussion is about the odd picture AND who made it, and tapping a
         picture during voting votes for its maker. The secret words stay hidden. */}
@@ -34,7 +41,7 @@ export default function Impostor({ g }: { g: GameApi }) {
     })}</div>
     {!r && <section className="chunk flex flex-col gap-3 p-3 xl:w-[380px] xl:shrink-0" aria-label="Round discussion">
       <h2 className="font-display text-2xl">Party chat</h2>
-      <ol ref={chatRef} className="flex max-h-32 flex-col gap-2 overflow-y-auto break-words xl:max-h-none xl:min-h-0 xl:flex-1" aria-live="polite">{s.discussion.length === 0 && <li className="font-bold text-ink/55">No messages yet — share a clue!</li>}{s.discussion.map(m => { const speaker = player(m.player); return <li key={m.id} className="flex items-start gap-2"><Avatar index={speaker?.avatar ?? 0} size={22} className="mt-0.5 shrink-0" /><p className="min-w-0"><strong>{speaker?.name}: </strong>{m.text}</p></li>; })}</ol>
+      <ol ref={chatRef} className="flex max-h-48 flex-col gap-2 overflow-y-auto break-words sm:max-h-56 xl:max-h-none xl:min-h-0 xl:flex-1" aria-live="polite">{s.discussion.length === 0 && <li className="font-bold text-ink/55">No messages yet — share a clue!</li>}{s.discussion.map(m => { const speaker = player(m.player); return <li key={m.id} className="flex items-start gap-2"><Avatar index={speaker?.avatar ?? 0} size={22} className="mt-0.5 shrink-0" /><p className="min-w-0"><strong>{speaker?.name}: </strong>{m.text}</p></li>; })}</ol>
       <form className="flex gap-2" onSubmit={e => { e.preventDefault(); if (voting || !message.trim()) return; g.sendChat(message); setMessage(''); }}><input aria-label="Discussion message" className="field min-w-0" maxLength={200} value={message} disabled={voting} onChange={e => setMessage(e.target.value)} placeholder={voting ? 'Chat paused' : 'Who seems suspicious?'} /><Button small type="submit" disabled={voting || !message.trim()}>Send</Button></form>
       {voting && <p className="text-sm font-bold text-ink/70">Voting is open — chat is paused until the reveal.</p>}
     </section>}

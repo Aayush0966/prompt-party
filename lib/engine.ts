@@ -1,4 +1,4 @@
-import type { GameMode, GameState, Phase, Player, PrivateRound, RevealData, RevealGuess } from './types';
+import type { GameMode, GameState, GenFailureKind, Phase, Player, PrivateRound, RevealData, RevealGuess } from './types';
 import { DRAW_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECTS, TWISTS, WORD_PAIRS, clearSubjectImagePrompt, similarSubjects } from './modes';
 import { COPY_TARGETS, SABOTAGE_THEMES } from './challenges';
 import { shrinkImage } from './image';
@@ -21,11 +21,11 @@ export const COPY_REVEAL_MS = 15000;
 
 const SAVED_FIELDS = [
   'players', 'phase', 'mode', 'gameId', 'discussion', 'lastChat', 'secrets',
-  'sketches', 'sabotagedOwner', 'sabotageTwist', 'sabotagePrompt', 'sabotageAiPrompt', 'sabotageResult', 'impostor', 'words', 'wordPairs', 'choices', 'nextMode',
+  'sketches', 'sabotagedOwner', 'sabotageTwist', 'sabotagePrompt', 'sabotageAiPrompt', 'sabotageResult', 'impostors', 'words', 'wordPairs', 'choices', 'nextMode',
   'impostorResult', 'copyTargets', 'targetPrompt', 'targetImageId', 'targetPending', 'copyResult', 'drafts', 'round', 'challenges',
   'endsAt', 'duration', 'rev', 'participants', 'prompts', 'submitted',
   'gallery', 'images', 'creators', 'current', 'guesses', 'guessStart',
-  'reveal', 'roundStartScores', 'roundDelta', 'genDone', 'genTotal', 'demo',
+  'reveal', 'roundStartScores', 'roundDelta', 'genDone', 'genTotal',
 ] as const;
 
 const FALLBACK_PROMPTS = [
@@ -38,6 +38,22 @@ const FALLBACK_PROMPTS = [
   'a confused cactus learning to dance',
   'a heroic paperclip saving the day',
 ];
+
+// Image generation can only fail in two honest ways: the daily free
+// allocation is used up, or the provider is down. The kind travels on the
+// thrown error so the game can show the right message for each case.
+const GEN_ERROR_COPY: Record<GenFailureKind, string> = {
+  'limit-reached': 'AI image generation limit reached for today. You can play again tomorrow.',
+  'ai-unavailable': "AI image generation isn't available right now. Please try again later.",
+};
+
+function genFailureOf(err: unknown): { kind: GenFailureKind; message: string } {
+  if (err instanceof Error) {
+    const kind = (err as Error & { kind?: unknown }).kind;
+    if (kind === 'limit-reached' || kind === 'ai-unavailable') return { kind, message: err.message };
+  }
+  return { kind: 'ai-unavailable', message: GEN_ERROR_COPY['ai-unavailable'] };
+}
 
 interface Entry {
   id: string;
@@ -99,7 +115,7 @@ export class HostEngine {
   private sabotagePrompt = '';
   private sabotageAiPrompt = '';
   private sabotageResult: GameState['sabotageResult'] = null;
-  private impostor = '';
+  private impostors: string[] = [];
   private words: string[] = [];
   private choices: string[] = [];
   private impostorResult: GameState['impostorResult'] = null;
@@ -130,7 +146,7 @@ export class HostEngine {
   private genDone = 0;
   private genTotal = 0;
   private genError = '';
-  private demo = false;
+  private genErrorKind: GenFailureKind | '' = '';
   private destroyed = false;
   private resending = false;
   private genToken = 0;
@@ -229,6 +245,7 @@ export class HostEngine {
       choices: [...this.choices],
       imageOwners: showOwners ? Object.fromEntries(this.gallery.map((g) => [g.id, g.owner])) : {},
       impostorResult: this.impostorResult,
+      impostorCount: this.impostors.length,
       copyResult: this.copyResult ? { ...this.copyResult, entries: this.copyResult.entries.map((e) => ({ ...e })), votes: { ...this.copyResult.votes } } : null,
       copyVotes: this.mode === 'copy' && this.phase === 'vote' ? Object.fromEntries(Object.entries(this.guesses).map(([id, g]) => [id, g.target])) : {},
       targetImage: this.mode === 'copy' && ['write', 'vote', 'reveal'].includes(this.phase) ? this.targetImageId : '',
@@ -242,7 +259,7 @@ export class HostEngine {
         this.mode === 'copy'
           ? ''
           : this.mode === 'impostor'
-            ? 'Find the impostor'
+            ? this.impostors.length > 1 ? 'Find the impostors' : 'Find the impostor'
             : this.mode === 'draw'
               ? 'Guess the secret subject'
               : this.challenges[this.round - 1] ?? '',
@@ -258,7 +275,7 @@ export class HostEngine {
       genDone: this.genDone,
       genTotal: this.genTotal,
       genError: this.genError,
-      demo: this.demo,
+      genErrorKind: this.genErrorKind,
       rev: this.rev,
     };
   }
@@ -487,10 +504,10 @@ export class HostEngine {
     this.reveal = null;
     this.roundDelta = {};
     this.roundStartScores = {};
-    this.demo = false;
     this.genDone = 0;
     this.genTotal = 0;
     this.genError = '';
+    this.genErrorKind = '';
     this.secrets = {};
     this.sketches = {};
     this.sabotagedOwner = '';
@@ -501,7 +518,7 @@ export class HostEngine {
     this.discussion = [];
     this.lastChat = {};
     this.choices = [];
-    this.impostor = '';
+    this.impostors = [];
     this.words = [];
     this.wordPairs = [];
     this.challenges = [];
@@ -539,6 +556,7 @@ export class HostEngine {
     this.pregen.clear();
     this.genResults.clear();
     this.genError = '';
+    this.genErrorKind = '';
     if (this.mode === 'copy' && this.targetPending) {
       void this.generateTarget();
       return;
@@ -549,6 +567,7 @@ export class HostEngine {
   retryGeneration() {
     if (this.phase !== 'generating') return;
     this.genError = '';
+    this.genErrorKind = '';
     if (this.mode === 'copy' && this.targetPending) {
       void this.generateTarget();
       return;
@@ -598,6 +617,7 @@ export class HostEngine {
     this.genDone = 0;
     this.genTotal = 0;
     this.genError = '';
+    this.genErrorKind = '';
     this.pregen.clear();
     this.genResults.clear();
     this.participants = online;
@@ -623,9 +643,17 @@ export class HostEngine {
       return;
     }
     if (this.mode === 'impostor') {
-      this.impostor = shuffle(this.participants)[0];
+      // Two impostors when the room has 6+ players, one otherwise. Both
+      // impostors share the cousin word, and each is told who the other is
+      // so they can play together instead of voting each other out.
+      const count = this.participants.length >= 6 ? 2 : 1;
+      this.impostors = shuffle(this.participants).slice(0, count);
       this.words = this.takePair();
-      this.participants.forEach((id) => (this.secrets[id] = { round: this.round, word: this.words[id === this.impostor ? 1 : 0] }));
+      this.participants.forEach((id) => {
+        const isImp = this.impostors.includes(id);
+        const partner = isImp ? this.impostors.find((p) => p !== id) : undefined;
+        this.secrets[id] = { round: this.round, word: this.words[isImp ? 1 : 0], ...(partner ? { partner } : {}) };
+      });
     } else if (this.mode === 'draw') {
       const subjects = this.takeSubjects(this.participants.length);
       this.participants.forEach((id, i) => (this.secrets[id] = { round: this.round, word: subjects[i] }));
@@ -669,6 +697,7 @@ export class HostEngine {
     } catch (err) {
       if (stale()) return;
       this.genError = err instanceof Error ? err.message : 'Local model is unavailable.';
+      this.genErrorKind = genFailureOf(err).kind;
       this.emit();
     }
   }
@@ -888,7 +917,11 @@ export class HostEngine {
       });
       const json = await res.json().catch(() => null);
       if (res.ok === false || !json?.image) {
-        throw new Error(json?.message || json?.error || `Local model unavailable (HTTP ${res.status || 'error'}).`);
+        // The route answers 'limit-reached' when the daily free allocation is
+        // used up; anything else is a plain outage. Carry the kind on the
+        // error so the game shows the honest message for each case.
+        const kind: GenFailureKind = json?.error === 'limit-reached' ? 'limit-reached' : 'ai-unavailable';
+        throw Object.assign(new Error(GEN_ERROR_COPY[kind]), { kind });
       }
       const shrunk = await shrinkImage(json.image);
       if (!shrunk) throw new Error('Generated image could not be processed.');
@@ -933,7 +966,7 @@ export class HostEngine {
     this.duration = 0;
     this.genResults.clear();
     this.genError = '';
-    this.demo = false;
+    this.genErrorKind = '';
     await this.runGeneration();
   }
 
@@ -996,7 +1029,7 @@ export class HostEngine {
     this.genTotal = jobs.length;
     this.genDone = jobs.filter((j) => this.genResults.has(j.id)).length;
     this.genError = '';
-    this.demo = false;
+    this.genErrorKind = '';
     this.emit();
     if (!jobs.length) {
       this.finishRound();
@@ -1023,10 +1056,8 @@ export class HostEngine {
           }
           return { ok: true as const, entry: { ...j, data } };
         } catch (err) {
-          return {
-            ok: false as const,
-            error: err instanceof Error ? err.message : 'Local model is unavailable.',
-          };
+          const f = genFailureOf(err);
+          return { ok: false as const, error: f.message, kind: f.kind };
         }
       }),
     );
@@ -1035,6 +1066,7 @@ export class HostEngine {
     const failed = outcomes.find((o) => !o.ok);
     if (failed && !failed.ok) {
       this.genError = failed.error;
+      this.genErrorKind = failed.kind;
       this.emit();
       return;
     }
@@ -1182,15 +1214,18 @@ export class HostEngine {
     const max = Math.max(0, ...Object.values(counts));
     const top = Object.keys(counts).filter((id) => counts[id] === max);
     const eliminated = top.length === 1 ? top[0] : null;
-    const caught = eliminated === this.impostor;
+    // Caught means the eliminated player is one of the impostors. One catch
+    // pays the whole team; if nobody is caught, every impostor is paid.
+    const caught = eliminated !== null && this.impostors.includes(eliminated);
     const anyVote = Object.keys(this.guesses).length > 0;
     this.players.forEach((p) => {
       if (this.participants.includes(p.id)) {
-        p.score += caught ? (p.id !== this.impostor ? 200 : 0) : p.id === this.impostor && anyVote ? 300 : 0;
+        const isImp = this.impostors.includes(p.id);
+        p.score += caught ? (isImp ? 0 : 200) : isImp && anyVote ? 300 : 0;
       }
     });
     this.impostorResult = {
-      impostor: this.impostor,
+      impostors: [...this.impostors],
       word: this.words[0],
       otherWord: this.words[1],
       caught,

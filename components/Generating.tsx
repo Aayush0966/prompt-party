@@ -36,7 +36,7 @@ export default function Generating({ g }: { g: GameApi }) {
         <span className="absolute inset-0 flex items-center justify-center text-6xl">{s.genError ? '⚠️' : '🎨'}</span>
       </div>
 
-      <h1 className="font-display text-5xl leading-none">{s.genError ? 'Local model unavailable' : 'The AI is painting'}</h1>
+      <h1 className="font-display text-5xl leading-none">{s.genError ? (s.genErrorKind === 'limit-reached' ? 'Daily limit reached' : 'AI unavailable') : 'The AI is painting'}</h1>
 
       <div className="w-full">
         <div
@@ -72,7 +72,7 @@ export default function Generating({ g }: { g: GameApi }) {
           <p className="text-sm font-bold">{s.genError}</p>
           {g.isHost ? (
             <Button small tone="sun" onClick={g.retryGeneration}>
-              Retry with local model
+              Retry
             </Button>
           ) : (
             <p className="text-xs font-bold text-ink/70">Waiting for the host to retry…</p>

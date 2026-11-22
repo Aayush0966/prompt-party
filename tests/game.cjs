@@ -8,13 +8,12 @@ const resolve = Module._resolveFilename;
 Module._resolveFilename = function (id, ...args) { return resolve.call(this, id.startsWith('@/') ? path.join(__dirname, '..', id.slice(2)) : id, ...args); };
 require.extensions['.ts'] = (module, file) => module._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, file);
 const { HostEngine } = require('../lib/engine.ts');
-const { POST, __resetRateLimits } = require('../app/api/generate/route.ts');
-const { demoImage, demoSketch } = require('../lib/demo.ts');
 const { SUBJECTS } = require('../lib/modes.ts');
 const { SABOTAGE_THEMES } = require('../lib/challenges.ts');
 const sketch = 'data:image/jpeg;base64,/9j/2Q==';
 // Route tests must never reach a real GPU relay, Cloudflare or Pollinations.
-for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER']) delete process.env[key];
+for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER', 'DEPLOY_ENV']) delete process.env[key];
+
 const offline = async () => { throw new Error('offline'); };
 
 function fixture(mode = 'copy', count = 3) {
@@ -24,7 +23,7 @@ function fixture(mode = 'copy', count = 3) {
   global.setTimeout = (fn, ms) => { timers.set(++seq, { fn, at: clock + ms }); return seq; };
   global.clearTimeout = id => timers.delete(id);
   Date.now = () => clock;
-  global.fetch = async (_url, init) => { requests.push(JSON.parse(init.body)); return { json: async () => ({ image: 'data:image/svg+xml,test', demo: true }) }; };
+  global.fetch = async (_url, init) => { requests.push(JSON.parse(init.body)); return { json: async () => ({ image: 'data:image/svg+xml,test', demo: false }) }; };
   const options = { code: 'ABCD', hostId: 'p0', hostName: 'Host', mode, onState() {}, onImage() {}, sendImage: async () => {}, send: m => messages.push(m) };
   const engine = new HostEngine(options);
   const ids = Array.from({ length: count }, (_, i) => `p${i}`);
@@ -312,7 +311,7 @@ test('Impostor conceals roles until voting, scores teams, picks a random imposto
       f.engine.vote(impostor, impostor); assert.equal(f.engine.snapshot().guessed.length, 0);
       f.ids.forEach(id => f.engine.vote(id, id === impostor ? f.ids.find(p => p !== id) : impostor));
       const result = f.engine.snapshot().impostorResult;
-      assert.equal(result.impostor, impostor); assert.equal(result.caught, true);
+      assert.deepEqual(result.impostors, [impostor]); assert.equal(result.caught, true);
       assert.equal(Object.keys(f.engine.snapshot().imageOwners).length, 4);
       f.engine.skip();
       const delta = f.engine.snapshot().roundDelta;
@@ -341,7 +340,7 @@ test('Impostor plays with two players, ties mean survival, and the impostor is r
     const r2 = two.engine.snapshot().impostorResult;
     assert.equal(r2.caught, false, 'a 1-1 tie lets the impostor survive');
     assert.equal(r2.eliminated, null);
-    assert.equal(two.engine.snapshot().players.find(p => p.id === r2.impostor).score, 300);
+    assert.equal(two.engine.snapshot().players.find(p => p.id === r2.impostors[0]).score, 300);
   } finally { two.restore(); }
   const f = fixture('impostor', 3);
   try {
@@ -351,7 +350,7 @@ test('Impostor plays with two players, ties mean survival, and the impostor is r
     f.engine.vote('p0', 'p1'); f.engine.vote('p1', 'p2'); f.engine.vote('p2', 'p0');
     const r = f.engine.snapshot().impostorResult;
     assert.equal(r.caught, false); assert.equal(r.eliminated, null);
-    assert.equal(f.engine.snapshot().players.find(p => p.id === r.impostor).score, 300);
+    assert.equal(f.engine.snapshot().players.find(p => p.id === r.impostors[0]).score, 300);
     f.engine.skip(); f.engine.skip();
     // The next round draws a fresh impostor at random: it may be the same
     // player again, so the test only checks the round plays through with a
@@ -360,7 +359,8 @@ test('Impostor plays with two players, ties mean survival, and the impostor is r
     await f.advance(900); f.engine.skip();
     // No vote timer anymore: the round only resolves once everyone voted.
     f.engine.vote('p0', 'p1'); f.engine.vote('p1', 'p0'); f.engine.vote('p2', 'p0');
-    assert.ok(f.ids.includes(f.engine.snapshot().impostorResult.impostor));
+    assert.ok(f.ids.includes(f.engine.snapshot().impostorResult.impostors[0]));
+
   } finally { f.restore(); }
 });
 
@@ -397,10 +397,11 @@ test('Room limits reject a ninth player and require two before starting', () => 
 
 test('Generate API uses local GPU relay only and returns clear errors instead of demo art', async () => {
   const originalFetch = global.fetch;
-  const savedRelay = process.env.RELAY_URL, savedRoom = process.env.PARTY_ROOM_CODE;
+  const savedRelay = process.env.RELAY_URL, savedRoom = process.env.PARTY_ROOM_CODE, savedDeployEnv = process.env.DEPLOY_ENV;
   const request = body => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   try {
     delete process.env.RELAY_URL; delete process.env.PARTY_ROOM_CODE;
+    process.env.DEPLOY_ENV = 'local';
     global.fetch = offline;
     let res = await POST(request({ prompt: 'mystery', sketch }));
     let json = await res.json();
@@ -426,6 +427,7 @@ test('Generate API uses local GPU relay only and returns clear errors instead of
     global.fetch = originalFetch;
     if (savedRelay === undefined) delete process.env.RELAY_URL; else process.env.RELAY_URL = savedRelay;
     if (savedRoom === undefined) delete process.env.PARTY_ROOM_CODE; else process.env.PARTY_ROOM_CODE = savedRoom;
+    if (savedDeployEnv === undefined) delete process.env.DEPLOY_ENV; else process.env.DEPLOY_ENV = savedDeployEnv;
   }
 });
 
@@ -433,6 +435,7 @@ test('All new modes finish three rounds at their minimum and 8 players', async (
   // Every mode's minimum is now 2 players. Timed phases run on their
   // deadlines; vote phases have no timer, so the driver casts a vote
   // for every player whenever a vote is open.
+
   for (const mode of ['sabotage', 'draw', 'impostor']) for (const count of [2, 8]) {
     const f = fixture(mode, count);
     try {
@@ -827,7 +830,7 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
 });
 
 const RELAY = 'https://relay.test';
-const GPU_KEYS = ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER'];
+const GPU_KEYS = ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER', 'DEPLOY_ENV'];
 const ok = (body) => async () => Response.json(body);
 const fails = (status, body) => async () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const gpuRequest = (ip, body) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-forwarded-for': ip }, body: JSON.stringify(body) });
@@ -836,7 +839,7 @@ async function withProviders(handlers, fn, env = {}) {
   const realFetch = global.fetch;
   const saved = Object.fromEntries(GPU_KEYS.map((key) => [key, process.env[key]]));
   Object.assign(process, {});
-  Object.assign(process.env, { RELAY_URL: RELAY, PARTY_ROOM_CODE: 'room-secret' }, env);
+  Object.assign(process.env, { RELAY_URL: RELAY, PARTY_ROOM_CODE: 'room-secret', DEPLOY_ENV: 'local' }, env);
   const calls = [];
   global.fetch = async (url, init) => {
     calls.push({ url: String(url), init });
@@ -865,6 +868,7 @@ test('Generate API has no artificial rate limit, prompt length cap, or body size
     assert.equal(calls.length, 31);
   });
 });
+
 
 test('Every mode starts with two players and none starts with one', async () => {
   for (const mode of ['copy', 'sabotage', 'draw', 'impostor']) {
@@ -1316,5 +1320,6 @@ test('Worker graphs are complete FLUX.2 klein 4B workflows, and the model list m
 });
 
 test('Route tests leave the GPU environment variables as they found them', () => {
-  for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER']) assert.equal(process.env[key], undefined, `${key} leaked into later tests`);
+  for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER', 'DEPLOY_ENV']) assert.equal(process.env[key], undefined, `${key} leaked into later tests`);
 });
+
