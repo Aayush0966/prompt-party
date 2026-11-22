@@ -27,7 +27,7 @@ export default function Scores({ g }: { g: GameApi }) {
           side column of controls floating in empty space looked broken.
           The board area is height-bounded and scrolls internally only
           when a full 8-player board cannot fit the viewport. */}
-      <div className="flex min-h-0 w-full flex-1 justify-center overflow-y-auto">
+      <div className="no-scrollbar flex min-h-0 w-full flex-1 justify-center overflow-y-auto">
         <Leaderboard players={s.players} delta={s.roundDelta} meId={g.meId} columns={twoCol ? 2 : 1} />
       </div>
 

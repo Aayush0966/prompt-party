@@ -24,7 +24,7 @@ export default function Final({ g }: { g: GameApi }) {
   };
 
   return (
-    <div className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col items-center gap-4 overflow-y-auto px-4 py-4 lg:max-w-6xl">
+    <div className="no-scrollbar mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col items-center gap-4 no-scrollbar overflow-y-auto px-4 py-4 lg:max-w-6xl">
       <Confetti />
       {s.round < s.totalRounds && (
         <p className="chunk p-3 font-bold">
@@ -63,7 +63,7 @@ export default function Final({ g }: { g: GameApi }) {
               {/* The board scrolls inside its own area only when a full
                   8-player board cannot fit beside the winner block —
                   the page itself never grows a scrollbar here. */}
-              <div className="flex min-h-0 w-full flex-1 justify-center overflow-y-auto">
+              <div className="no-scrollbar flex min-h-0 w-full flex-1 justify-center overflow-y-auto">
                 <Leaderboard players={s.players} animate={false} meId={g.meId} columns={s.players.length >= 5 ? 2 : 1} />
               </div>
             </>

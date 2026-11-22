@@ -10,7 +10,7 @@ export default function JoinInvite({ g }: { g: GameApi }) {
   const code = (g.inviteCode || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
   const codeOk = /^[A-Z]{4}$/.test(code);
   if (!codeOk) {
-    return <div className="mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col justify-center gap-4 overflow-y-auto px-5 py-4">
+    return <div className="no-scrollbar mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col justify-center gap-4 overflow-y-auto px-5 py-4">
       <section className="chunk flex flex-col gap-5 p-6 text-center">
         <span className="text-center text-5xl" aria-hidden>🎟️</span>
         <h1 className="font-display text-4xl">That invite link looks wrong</h1>
@@ -19,7 +19,7 @@ export default function JoinInvite({ g }: { g: GameApi }) {
       </section>
     </div>;
   }
-  return <div className="mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col justify-center gap-4 overflow-y-auto px-5 py-4">
+  return <div className="no-scrollbar mx-auto flex min-h-0 w-full max-w-md flex-1 flex-col justify-center gap-4 overflow-y-auto px-5 py-4">
     <section className="chunk flex flex-col gap-5 p-6">
       <span className="text-center text-5xl" aria-hidden>🎟️</span>
       <div className="text-center"><p className="text-sm font-extrabold uppercase tracking-widest">You’re invited</p><h1 className="mt-2 font-display text-4xl">Join room {code}</h1><p className="mt-2 font-bold text-ink/70">Pick a nickname and head straight to the lobby.</p></div>

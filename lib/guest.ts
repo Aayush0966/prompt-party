@@ -7,6 +7,12 @@ export interface GuestCategory {
   name: string;
   icon: string;
   terms: string[];
+  // Optional per-term reference pictures, sent privately to the
+  // player who has to draw the term so they can copy it. Only the
+  // Memes category carries these: famous memes are specific images,
+  // and the references are the original pictures hosted on the web
+  // (Know Your Meme / imgflip CDNs) — never AI-generated.
+  refs?: Record<string, string>;
 }
 
 export const GUEST_CATEGORIES: GuestCategory[] = [
@@ -52,17 +58,33 @@ export const GUEST_CATEGORIES: GuestCategory[] = [
     name: 'Memes',
     icon: '😂',
     terms: [
-      'Doge', 'Pepe the Frog', 'Grumpy Cat', 'Nyan Cat', 'Success Kid', 'Disaster Girl', 'Distracted Boyfriend', 'Woman Yelling at a Cat', 'Drake', 'Two Buttons',
-      'Bernie Sanders mittens', 'Hide the Pain Harold', 'This Is Fine dog', 'Surprised Pikachu', 'Mocking SpongeBob', 'Change My Mind', 'Stonks', 'Wojak', 'Gigachad', 'Buff Doge',
-      'Cheems', 'Crying Jordan', 'Rickroll', 'Trollface', 'Philosoraptor', 'Bad Luck Brian', 'One Does Not Simply', 'Left Exit 12', 'Expanding Brain', 'Panik Kalm',
-      'UNO Reverse Card', 'Spider-Man pointing', 'Coffin Dance', 'Among Us crewmate', 'Keyboard Cat', 'Dramatic Chipmunk', 'Double Rainbow', 'Gangnam Style', 'Baby Shark', 'Dabbing',
-      'Planking', 'Ice Bucket Challenge', 'Harlem Shake', 'Salt Bae', 'Cash Me Outside', 'OK Boomer', 'Karen', 'Florida Man', 'Area 51 raid', 'Storm Area 51',
-      'Baby Yoda', 'Grogu', 'Wednesday dance', 'NPC', 'Sigma', 'Skibidi', 'Rizz', 'Gyatt', 'Fanum Tax', 'Mewing',
-      'Ohio final boss', 'Backrooms', 'Liminal space', 'Creepypasta', 'Slender Man', 'Herobrine', 'Creeper', 'Enderman', 'Villager', 'Steve',
-      'Pikachu face', 'SpongeBob rainbow', 'Imagination SpongeBob', 'Patrick Star', 'Squidward', 'Mr Krabs money', 'Plankton', 'Gary the Snail', 'Handsome Squidward', 'Caveman SpongeBob',
-      'Tom and Jerry', 'Jerry mouse', 'Tom cat screaming', 'Bugs Bunny', 'Big Chungus', 'Shrek onion', 'Donkey waffles', 'Lord Farquaad', 'Pinocchio nose', 'Pinocchio',
-      'Winnie the Pooh tuxedo', 'Winnie the Pooh fancy', 'Arthur fist', 'Arthur aardvark', 'Peppa Pig', 'Peppa phone', 'Bluey', 'Bingo', 'Minion banana', 'Banana',
+      'Doge', 'Pepe the Frog', 'Distracted Boyfriend', 'Drake', 'This Is Fine',
+      'Grumpy Cat', 'Woman Yelling at a Cat', 'Disaster Girl', 'Success Kid', 'Surprised Pikachu',
+      'Bernie Sanders Mittens', 'Hide the Pain Harold', 'Two Buttons', 'Trollface', 'Nyan Cat',
+      'Rickroll', 'Gigachad', 'Wojak', 'Mocking SpongeBob', 'Coffin Dance',
     ],
+    refs: {
+      'Doge': 'https://i.kym-cdn.com/photos/images/newsfeed/000/698/160/5b0.jpg',
+      'Pepe the Frog': 'https://i.kym-cdn.com/photos/images/original/002/165/977/616.png',
+      'Distracted Boyfriend': 'https://i.imgflip.com/1ur9b0.jpg',
+      'Drake': 'https://i.imgflip.com/30b1gx.jpg',
+      'This Is Fine': 'https://i.imgflip.com/wxica.jpg',
+      'Grumpy Cat': 'https://i.imgflip.com/jxp1v.jpg',
+      'Woman Yelling at a Cat': 'https://i.imgflip.com/345v97.jpg',
+      'Disaster Girl': 'https://i.imgflip.com/23ls.jpg',
+      'Success Kid': 'https://i.imgflip.com/87ehcq.jpg',
+      'Surprised Pikachu': 'https://i.imgflip.com/2kbn1e.jpg',
+      'Bernie Sanders Mittens': 'https://i.imgflip.com/50ckin.png',
+      'Hide the Pain Harold': 'https://i.imgflip.com/gk5el.jpg',
+      'Two Buttons': 'https://i.imgflip.com/1g8my4.jpg',
+      'Trollface': 'https://media.slid.es/uploads/616587/images/5268636/troll.png',
+      'Nyan Cat': 'https://i.kym-cdn.com/photos/images/original/000/123/626/12c.jpg',
+      'Rickroll': 'https://i.imgflip.com/68sn6f.jpg',
+      'Gigachad': 'https://i.kym-cdn.com/photos/images/original/001/896/259/9f7.jpg',
+      'Wojak': 'https://i.imgflip.com/77cw8q.jpg',
+      'Mocking SpongeBob': 'https://i.imgflip.com/1otk96.jpg',
+      'Coffin Dance': 'https://cdn.memes.com/up/14783921588137496/i/1588221221989.jpg',
+    }
   },
   {
     key: 'food',
@@ -120,6 +142,35 @@ export const GUEST_CATEGORIES: GuestCategory[] = [
 
 export const GUEST_CATEGORY_KEYS = GUEST_CATEGORIES.map((c) => c.key);
 export const DEFAULT_GUEST_CATEGORY = 'animals';
+
+// "Nearly matching" for typed guesses: close enough that the
+// guesser deserves a private nudge. Compares squashed forms
+// (case/spacing/punctuation ignored): a small edit distance, or —
+// for multi-word stars — matching every word but one.
+export function isCloseGuestGuess(guess: string, term: string): boolean {
+  const squash = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const a = squash(guess), b = squash(term);
+  if (!a || !b || a === b) return false;
+  const dist = levenshtein(a, b);
+  if (dist <= (b.length <= 5 ? 1 : 2)) return true;
+  const aw = guess.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const bw = term.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  if (bw.length >= 2 && aw.length >= bw.length - 1) {
+    const missing = bw.filter((w) => !aw.includes(w));
+    if (missing.length <= 1 && aw.every((w) => bw.includes(w) || levenshtein(w, bw.find((x) => !aw.includes(x)) ?? '') <= 1)) return true;
+  }
+  return false;
+}
+
+function levenshtein(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length];
+}
 
 export function guestCategory(key: string): GuestCategory {
   return GUEST_CATEGORIES.find((c) => c.key === key) ?? GUEST_CATEGORIES[0];

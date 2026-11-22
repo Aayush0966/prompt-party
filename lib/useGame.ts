@@ -19,6 +19,8 @@ export interface View {
 
 export interface GameApi {
   privateRound: PrivateRound | null;
+  /** Guest Star: my latest nearly-right guess, nudged privately by the host. */
+  closeGuess: { text: string; round: number; current: number; key: number } | null;
   inviteCode: string | null;
   restoring: boolean;
   reconnecting: boolean;
@@ -83,6 +85,7 @@ function subscribe(ch: any, onClosed?: () => void) {
 export function useGame(): GameApi {
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [privateRound, setPrivateRound] = useState<PrivateRound | null>(null);
+  const [closeGuess, setCloseGuess] = useState<GameApi['closeGuess']>(null);
   const [view, setView] = useState<View | null>(null);
   const [images, setImages] = useState<Record<string, string>>({});
   const [mine, setMine] = useState<string[]>([]);
@@ -254,6 +257,7 @@ export function useGame(): GameApi {
           setClosed(true);
           clearRoomSession();
         } else if (m.t === 'private' && m.to === idRef.current) setPrivateRound(m.data);
+        else if (m.t === 'close' && m.to === idRef.current) setCloseGuess({ text: m.text, round: m.round, current: m.current, key: Date.now() });
         else if (m.t === 'img') {
           if (!m.to || m.to === idRef.current) handleImg(m);
         }
@@ -325,6 +329,7 @@ export function useGame(): GameApi {
           const send = (payload: any) => {
             ch.send({ type: 'broadcast', event: 'msg', payload });
             if (payload.t === 'private' && payload.to === id) setPrivateRound(payload.data);
+            if (payload.t === 'close' && payload.to === id) setCloseGuess({ text: payload.text, round: payload.round, current: payload.current, key: Date.now() });
             if (payload.t === 'mine' && payload.to === id) addMine(payload.id);
           };
           engineRef.current = new HostEngine({
@@ -461,6 +466,7 @@ export function useGame(): GameApi {
       // Same client-side timing as submitGuess: the speed bonus is
       // scored from when the player submitted, not message arrival.
       const at = view ? Math.max(0, Math.min(view.state.duration, view.state.duration - (view.deadline - Date.now()))) : undefined;
+      setCloseGuess(null);
       sendToHost({ t: 'guess-text', id: idRef.current, text, at });
     },
     [sendToHost, view],
@@ -599,6 +605,7 @@ export function useGame(): GameApi {
 
   return {
     privateRound,
+    closeGuess,
     inviteCode,
     restoring,
     reconnecting,

@@ -19,7 +19,7 @@ function DashPattern({ pattern }: { pattern: string }) {
           <span
             key={i}
             className={cx(
-              'flex h-10 w-7 items-center justify-center rounded-lg border-[3px] border-ink font-display text-2xl sm:h-12 sm:w-9 sm:text-3xl',
+              'flex h-9 w-6 items-center justify-center rounded-lg border-[3px] border-ink font-display text-xl min-[420px]:h-10 min-[420px]:w-7 min-[420px]:text-2xl sm:h-12 sm:w-9 sm:text-3xl',
               ch === '_' ? 'bg-white text-ink/30' : 'animate-pop bg-sun',
             )}
           >
@@ -36,7 +36,7 @@ function MissFeed({ g }: { g: GameApi }) {
   if (!s.guestMisses.length) return null;
   const byId = (id: string) => s.players.find((p) => p.id === id);
   return (
-    <ul className="flex max-h-28 flex-col gap-1 overflow-y-auto pr-1" aria-label="Wrong guesses">
+    <ul className="no-scrollbar flex max-h-24 flex-col gap-1 overflow-y-auto pr-1" aria-label="Wrong guesses">
       {[...s.guestMisses].reverse().map((m, i) => (
         <li key={`${m.player}-${i}`} className="chunk flex animate-rise items-center gap-2 px-2.5 py-1 text-sm shadow-chunk-sm">
           <Avatar index={byId(m.player)?.avatar ?? 0} size={22} />
@@ -104,9 +104,9 @@ export default function GuestGuess({ g }: { g: GameApi }) {
 
       <MiniBoard players={s.players} meId={g.meId} />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto lg:flex-row lg:items-start lg:overflow-visible">
+      <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto lg:flex-row lg:items-start lg:overflow-visible">
         <div className="px-4 lg:flex-1">
-          <div className="chunk relative mx-auto w-[min(100%,40dvh)] rotate-1 p-2 lg:w-[min(100%,52dvh)]">
+          <div className="chunk relative mx-auto w-[min(100%,34dvh)] rotate-1 p-2 lg:w-[min(100%,50dvh)]">
             {img && !imgError ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -158,6 +158,11 @@ export default function GuestGuess({ g }: { g: GameApi }) {
           {!isMine && !alreadyGuessed && (
             <p className="text-center text-sm font-bold text-ink/70">No multiple choice here — type it. Faster guesses score more.</p>
           )}
+          {g.closeGuess && g.closeGuess.round === s.round && g.closeGuess.current === s.current && (
+            <p key={g.closeGuess.key} className="chunk animate-pop bg-sun px-3 py-2 text-center font-extrabold" role="status">
+              🔥 So close! “{g.closeGuess.text}” is nearly it — only you can see this. Keep going!
+            </p>
+          )}
           <MissFeed g={g} />
           {locked.length > 0 && (
             <ul className="flex flex-wrap justify-center gap-2" aria-label="Got it">
@@ -208,7 +213,7 @@ export function GuestReveal({ g }: { g: GameApi }) {
 
       <MiniBoard players={s.players} meId={g.meId} />
 
-      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
+      <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
         <div className="grid gap-4 px-4 sm:grid-cols-2 sm:items-start">
           <div className="chunk mx-auto w-[min(100%,36dvh)] -rotate-1 animate-pop p-2 sm:w-full">
             {img && !imgError ? (

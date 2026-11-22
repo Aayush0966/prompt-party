@@ -507,5 +507,15 @@ test('Guest Star lobby offers categories and the guess screen shows dashes, a ty
     f.engine.skip();
     const revealHtml = renderToStaticMarkup(React.createElement(GuestReveal, { g: api(f) }));
     assert.ok(revealHtml.includes('The star was'), 'the reveal names the star');
+    const drawHtml = render('Draw', api(f));
+    assert.ok(!drawHtml.includes('Reference — copy this picture'), 'animal terms show no reference picture');
   } finally { f.restore(); }
+  const m = fixture('guest');
+  try {
+    m.engine.setGuestCategory('memes');
+    m.engine.start();
+    const drawHtml = render('Draw', api(m));
+    assert.ok(drawHtml.includes('Reference — copy this picture'), 'meme painters get a reference picture beside the canvas');
+    assert.ok(drawHtml.includes(m.secret('p0').ref), 'the reference is the dealt meme\'s own web image');
+  } finally { m.restore(); }
 });

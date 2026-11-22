@@ -175,4 +175,16 @@ export function clearSubjectImagePrompt(subject: string): string {
   return `A clear, highly detailed, realistic real-world photograph of ${subject}, natural lighting, realistic materials and textures, sharp focus and crisp edges, with the subject large, centred, fully visible and easy to make out — no blur, no haze, no soft focus, and nothing obscuring it. No text, words, or labels.`;
 }
 
+// Guest Star plays differently on purpose: the picture should be
+// guessable, never a giveaway. The AI draws something SIMILAR to the
+// star — same family, shapes and vibe — but deliberately not an exact,
+// instantly nameable depiction, so the room has to think (and the
+// letter hints matter).
+export const GUEST_ENHANCE_PROMPT =
+  'Turn this rough hand-drawn sketch into a finished, colourful picture that stays similar in spirit to what was drawn — same general shapes, layout and vibe — but deliberately loose and a little off-model: stylised rather than photorealistic, imperfect rather than polished, hinting at the subject instead of showing an exact, instantly recognisable depiction of it. Keep it clearly readable as a drawing of something, just not a perfect portrait. No text, words, or labels.';
+
+export function guestImagePrompt(subject: string): string {
+  return `A colourful, stylised illustration inspired by ${subject}: capture its general shapes, colours and vibe so it is clearly related to ${subject}, but do NOT depict ${subject} exactly or literally — draw a loose lookalike, a near cousin of the idea, slightly off-model and imperfect, so viewers have to think before they can name it. No text, words, or labels.`;
+}
+
 export const WORD_PAIRS = [['cat', 'tiger'], ['dog', 'wolf'], ['moon', 'sun'], ['pizza', 'cake'], ['beach', 'desert'], ['dragon', 'dinosaur'], ['robot', 'astronaut'], ['library', 'school'], ['coffee', 'tea'], ['guitar', 'violin'], ['ocean', 'lake'], ['king', 'queen'], ['horse', 'zebra'], ['train', 'bus'], ['castle', 'palace'], ['bread', 'croissant'], ['apple', 'orange'], ['lion', 'leopard']];
