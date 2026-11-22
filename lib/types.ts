@@ -1,4 +1,4 @@
-export type GameMode = 'copy' | 'sabotage' | 'draw' | 'impostor';
+export type GameMode = 'copy' | 'sabotage' | 'draw' | 'impostor' | 'guest';
 /** The secret a player is dealt for the round. In The Impostor, `partner` is
     the other impostor's id — only set for impostors, only in games with two. */
 export interface PrivateRound { round: number; word?: string; partner?: string }
@@ -79,6 +79,15 @@ export interface GameState {
   copyVotes: Record<string, string>;
   /** Image id of the Copy the Picture target, while it is on screen. */
   targetImage: string;
+  /** Guest Star only: the category key the host picked in the lobby. */
+  guestCategory: string;
+  /** Guest Star guess phase only: the answer as a dash pattern — one
+      slot per letter, spaces kept, hint letters filled in as they are
+      revealed. Empty in every other phase/mode. */
+  guestPattern: string;
+  /** Guest Star guess phase only: the room's wrong text guesses for
+      the picture on screen, in the order they were made. */
+  guestMisses: { player: string; text: string }[];
   code: string;
   hostId: string;
   phase: Phase;

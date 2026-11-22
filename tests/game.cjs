@@ -10,6 +10,7 @@ require.extensions['.ts'] = (module, file) => module._compile(ts.transpileModule
 const { HostEngine } = require('../lib/engine.ts');
 const { SUBJECTS } = require('../lib/modes.ts');
 const { SABOTAGE_THEMES } = require('../lib/challenges.ts');
+const { POST } = require('../app/api/generate/route.ts');
 const sketch = 'data:image/jpeg;base64,/9j/2Q==';
 // Route tests must never reach a real GPU relay, Cloudflare or Pollinations.
 for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER', 'DEPLOY_ENV']) delete process.env[key];
@@ -1323,3 +1324,74 @@ test('Route tests leave the GPU environment variables as they found them', () =>
   for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER', 'DEPLOY_ENV']) assert.equal(process.env[key], undefined, `${key} leaked into later tests`);
 });
 
+test('Guest Star deals distinct terms from the picked category, takes typed guesses and scores them', async () => {
+  const f = fixture('guest');
+  try {
+    const { GUEST_CATEGORIES } = require('../lib/guest.ts');
+    f.engine.setGuestCategory('movies');
+    assert.equal(f.engine.snapshot().guestCategory, 'movies');
+    f.engine.start();
+    const bank = GUEST_CATEGORIES.find((c) => c.key === 'movies').terms;
+    const dealt = f.ids.map((id) => f.secret(id).word);
+    assert.equal(new Set(dealt).size, 3, 'terms are distinct');
+    assert.ok(dealt.every((w) => bank.includes(w)), 'every term comes from the category bank');
+    assert.equal(f.engine.snapshot().duration, 30000, 'draw time matches Draw Bad');
+    f.engine.setGuestCategory('animals');
+    assert.equal(f.engine.snapshot().guestCategory, 'movies', 'mid-round category picks are ignored');
+    f.ids.forEach((id) => f.engine.sketch(id, sketch));
+    await f.advance(900);
+    let s = f.engine.snapshot();
+    assert.equal(s.phase, 'guess');
+    assert.equal(s.duration, 60000, 'a full minute to type the guess');
+    assert.deepEqual(s.choices, [], 'no multiple choice in Guest Star');
+    const image = s.gallery[0], owner = f.owner(image), term = f.secret(owner).word;
+    assert.equal(s.guestPattern.replace(/ /g, '').length, term.replace(/ /g, '').length, 'one dash slot per character');
+    assert.ok([...s.guestPattern].every((ch) => !/[a-z0-9]/i.test(ch) || ch === '_'), 'no letters revealed yet');
+    const guessers = f.ids.filter((id) => id !== owner);
+    assert.equal(f.engine.guessText(guessers[0], 'definitely wrong'), true);
+    s = f.engine.snapshot();
+    assert.equal(s.guestMisses.length, 1, 'wrong guesses are public');
+    assert.equal(s.guestMisses[0].text, 'definitely wrong');
+    assert.deepEqual(s.guessed, [], 'a wrong guess locks nobody in');
+    assert.equal(f.engine.guessText(owner, term), false, 'the maker cannot guess their own star');
+    assert.equal(f.engine.guessText(guessers[0], `  ${term.toUpperCase()} `), true, 'case and spacing do not matter');
+    assert.equal(f.engine.guessText(guessers[1], term), true);
+    await f.advance(700);
+    s = f.engine.snapshot();
+    assert.equal(s.phase, 'reveal');
+    assert.equal(s.reveal.prompt, term);
+    assert.ok(s.reveal.guesses.every((g) => g.correct && g.points === 150), 'instant typed guesses score the full 150');
+    assert.equal(s.reveal.ownerPoints, 0);
+  } finally { f.restore(); }
+});
+
+test('Guest Star reveals a random hint letter after 30 seconds, then every 5 seconds, and pays the maker when nobody gets it', async () => {
+  const f = fixture('guest');
+  try {
+    f.engine.start();
+    f.ids.forEach((id) => f.engine.sketch(id, sketch));
+    await f.advance(900);
+    const term = f.secret(f.owner(f.engine.snapshot().gallery[0])).word;
+    const shownCount = () => [...f.engine.snapshot().guestPattern].filter((ch, i) => /[a-z0-9]/i.test(ch) && ch === term[i]).length;
+    await f.advance(29000);
+    assert.equal(shownCount(), 0, 'no hints before 30 seconds');
+    await f.advance(1000);
+    assert.equal(shownCount(), 1, 'first hint letter at 30 seconds');
+    await f.advance(5000);
+    assert.equal(shownCount(), 2, 'another letter 5 seconds later');
+    await f.advance(25000);
+    const s = f.engine.snapshot();
+    assert.equal(s.phase, 'reveal');
+    assert.equal(s.reveal.ownerPoints, 100, 'a star nobody named pays its maker 100');
+  } finally { f.restore(); }
+});
+
+test('Guest Star banks hold 100+ drawable terms per category with no repeats', () => {
+  const { GUEST_CATEGORIES } = require('../lib/guest.ts');
+  assert.ok(GUEST_CATEGORIES.length >= 5, 'several categories to pick from');
+  for (const c of GUEST_CATEGORIES) {
+    assert.ok(c.terms.length >= 100, `${c.name} has ${c.terms.length} terms`);
+    const low = c.terms.map((t) => t.toLowerCase());
+    assert.equal(new Set(low).size, low.length, `${c.name} has no duplicate terms`);
+  }
+});

@@ -1,7 +1,7 @@
 import type { GameMode } from './types';
 import { shuffle } from './util';
 
-export const MIN_PLAYERS_BY_MODE: Record<GameMode, number> = { copy: 2, sabotage: 2, draw: 2, impostor: 2 };
+export const MIN_PLAYERS_BY_MODE: Record<GameMode, number> = { copy: 2, sabotage: 2, draw: 2, impostor: 2, guest: 2 };
 
 export const MODES: Record<GameMode, { name: string; icon: string; description: string; rules: string }> = {
   copy: {
@@ -27,6 +27,12 @@ export const MODES: Record<GameMode, { name: string; icon: string; description: 
     icon: '🕵️',
     description: 'One secret word doesn’t belong.',
     rules: '3 rounds with a new impostor. Needs 2+ players. Write for 60 seconds, discuss all images for 30, then vote — the vote ends when everyone has voted, there is no vote timer. Catch the impostor: the team earns 200 each. Otherwise the impostor earns 300. Ties mean survival. With 6 or more players there are two impostors, and they know each other.',
+  },
+  guest: {
+    name: 'Guest Star',
+    icon: '🌟',
+    description: 'Pick a category. Draw your star. Type the guess.',
+    rules: '3 rounds. Needs 2+ players. The host picks a category — Animals, Movies, Memes and more — and everyone is dealt one term from it to draw in 30 seconds. The AI enhances each sketch into a clear, realistic image. Pictures are shown one by one: you get 60 seconds to type what it is, with no multiple choice. The answer hides behind dashes up top, and after 30 seconds a random letter is revealed every 5 seconds. Correct guesses earn 100 plus a speed bonus; a drawing nobody names earns its maker 100.',
   },
 };
 

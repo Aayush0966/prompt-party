@@ -5,6 +5,7 @@ import type { GameApi } from '@/lib/useGame';
 import { MIN_PLAYERS_BY_MODE } from '@/lib/modes';
 import { clearDraftsForRoom, bumpGameEpoch } from '@/lib/useRoomDraft';
 import ModeSelect from './ModeSelect';
+import GuestCategoryPicker from './GuestCategoryPicker';
 import { Avatar, Button, Dots } from './ui';
 
 const TILE_COLORS = ['bg-sun', 'bg-bubblegum', 'bg-mint', 'bg-white'];
@@ -71,6 +72,7 @@ export default function Lobby({ g }: { g: GameApi }) {
           </section>
 
           <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} hideRules />
+          {s.mode === 'guest' && <GuestCategoryPicker g={g} />}
         </div>
 
         <section className="flex flex-col gap-3 lg:min-h-0 lg:flex-1" aria-label="Players">

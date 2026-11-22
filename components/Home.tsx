@@ -25,7 +25,7 @@ export default function Home({ g }: { g: GameApi }) {
   // Enter in the nickname box submits whatever is ready: join when a full
   // room code has been typed, otherwise create a room as host.
   const nicknameEnter = () => { if (codeOk) join(); else create(); };
-  const steps = mode === 'copy' ? ['Study the target picture', 'Write a prompt to copy it', 'Vote for the best match'] : mode === 'draw' ? ['Draw a doodle', 'AI makes it clear', 'Guess the subject'] : mode === 'sabotage' ? ['Write to the theme', 'AI sabotages one image', 'Discuss & vote it out'] : ['Get a secret word', 'Make AI art', 'Find the impostor'];
+  const steps = mode === 'copy' ? ['Study the target picture', 'Write a prompt to copy it', 'Vote for the best match'] : mode === 'draw' ? ['Draw a doodle', 'AI makes it clear', 'Guess the subject'] : mode === 'sabotage' ? ['Write to the theme', 'AI sabotages one image', 'Discuss & vote it out'] : mode === 'guest' ? ['Pick a category', 'Draw your star', 'Type the guess as letters reveal'] : ['Get a secret word', 'Make AI art', 'Find the impostor'];
 
   return (
     <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col overflow-y-auto px-4 py-2 sm:px-8 sm:py-3">
