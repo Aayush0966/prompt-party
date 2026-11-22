@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GameApi } from '@/lib/useGame';
 import { useRoomDraft, draftStorageKey } from '@/lib/useRoomDraft';
 import { Button, RoundPips, TimerRing, useNow } from './ui';
+import { guestCategory } from '@/lib/guest';
 
 // Backing store is 2x the displayed 384px so strokes stay crisp on retina
 // screens; all coordinates and brush sizes are in backing pixels.
@@ -11,6 +12,9 @@ const BACKING = 768;
 export default function Draw({ g }: { g: GameApi }) {
   const s = g.view!.state;
   const draftKey = `${s.code}_${s.round}_sketch`;
+  // Guest Star: the player first picks 1 of their 4 dealt stars;
+  // the canvas (and its restore effect) only starts after the pick.
+  const picking = s.mode === 'guest' && g.privateRound?.round === s.round && !!g.privateRound.options && !g.privateRound.word;
   const [draft, setDraft] = useRoomDraft(draftKey, s.gameId);
   const restored = useRef(false);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -57,9 +61,10 @@ export default function Draw({ g }: { g: GameApi }) {
       image.src = draft;
     } else restored.current = true;
     return () => { active = false; };
-  // Restore once; later draft updates come from the canvas itself.
+  // Restore once per canvas appearance; later draft updates come
+  // from the canvas itself. `picking` flips once, before any drawing.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [picking]);
   useEffect(() => {
     window.addEventListener('pagehide', save);
     return () => window.removeEventListener('pagehide', save);
@@ -87,10 +92,29 @@ export default function Draw({ g }: { g: GameApi }) {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
   };
+  // Guest Star pick screen (see `picking` above): the clock runs
+  // during the pick — choosing fast leaves more drawing time.
+  if (picking) {
+    const cat = guestCategory(s.guestCategory);
+    return <div className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3 lg:max-w-6xl">
+      <header className="flex items-center justify-between"><RoundPips round={s.round} total={s.totalRounds} /><TimerRing deadline={g.view!.deadline} duration={s.duration} /></header>
+      <section className="chunk flex flex-1 flex-col items-center justify-center gap-4 p-5 text-center">
+        <p className="font-display text-3xl">Pick your star {cat.icon}</p>
+        <p className="-mt-2 max-w-md font-bold text-ink/70">You were dealt 4 {cat.name} stars. Pick the one you want to draw — the clock is already running!</p>
+        <div className="grid w-full max-w-md grid-cols-1 gap-2 min-[420px]:grid-cols-2">
+          {g.privateRound!.options!.map((term) => (
+            <button key={term} type="button" onClick={() => g.pickGuestTerm(term)} className="chunk bg-white px-4 py-3 text-lg font-extrabold transition-transform hover:-translate-y-0.5">
+              {term}
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>;
+  }
   return <div className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3 lg:max-w-6xl">
     <header className="flex items-center justify-between"><RoundPips round={s.round} total={s.totalRounds} /><TimerRing deadline={g.view!.deadline} duration={s.duration} /></header>
     <div className="no-scrollbar grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:gap-x-6 lg:overflow-visible">
-    <section className="chunk p-4 text-center lg:col-start-1 lg:row-start-1"><p className="font-bold">Your secret drawing challenge</p><h1 className="font-display text-4xl">{g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving subject…'}</h1><p className="font-bold">30 seconds. Draw your subject clearly. No letters!</p>{g.privateRound?.round === s.round && g.privateRound.ref && refOk && (
+    <section className="chunk p-4 text-center lg:col-start-1 lg:row-start-1"><p className="font-bold">Your secret drawing challenge</p><h1 className="font-display text-4xl">{g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving subject…'}</h1><p className="font-bold">{Math.round(s.duration / 1000)} seconds. Draw your subject clearly. No letters!</p>{g.privateRound?.round === s.round && g.privateRound.ref && refOk && (
       <figure className="mt-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={g.privateRound.ref} alt="Reference picture of your meme — copy it" referrerPolicy="no-referrer" onError={() => setRefOk(false)} className="mx-auto max-h-28 w-auto max-w-full rounded-xl border-[3px] border-ink bg-white object-contain lg:max-h-48" />

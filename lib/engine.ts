@@ -20,6 +20,8 @@ export const DISCUSS_MS = 30000;
 export const SABOTAGE_REVEAL_MS = 12000;
 export const COPY_REVEAL_MS = 15000;
 export const GUEST_GUESS_MS = 60000;
+export const GUEST_WRITE_MS = 45000; // pick a star + draw it
+export const GUEST_OPTIONS = 4; // stars dealt to each player to pick from
 export const GUEST_HINT_START_MS = 30000;
 export const GUEST_HINT_STEP_MS = 5000;
 
@@ -459,6 +461,9 @@ export class HostEngine {
   sketch(id: string, image: string): boolean {
     if ((this.mode !== 'draw' && this.mode !== 'guest') || this.phase !== 'write' || !this.participants.includes(id) || this.submitted.includes(id)) return false;
     if (typeof image !== 'string' || !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(image)) return false;
+    // A Guest Star sketch from a player who never picked counts as
+    // picking their first option, so the round can never stall.
+    if (this.mode === 'guest' && !this.secrets[id]?.word && this.secrets[id]?.options?.length) this.assignGuestTerm(id, this.secrets[id].options[0]);
     this.sketches[id] = image;
     this.prompts[id] = this.secrets[id].word!;
     this.submitted.push(id);
@@ -690,16 +695,17 @@ export class HostEngine {
       const subjects = this.takeSubjects(this.participants.length);
       this.participants.forEach((id, i) => (this.secrets[id] = { round: this.round, word: subjects[i] }));
     } else if (this.mode === 'guest') {
-      const terms = this.takeGuestTerms(this.participants.length);
-      const refs = guestCategory(this.guestCategory).refs;
+      // Every player is dealt 4 stars from the category and picks
+      // the one they want to draw; the pick (or the first option, on
+      // timeout) becomes their secret word.
+      const hands = this.takeGuestOptions();
       this.participants.forEach((id, i) => {
-        const ref = refs?.[terms[i]];
-        this.secrets[id] = { round: this.round, word: terms[i], ...(ref ? { ref } : {}) };
+        this.secrets[id] = { round: this.round, options: hands[i] };
       });
     }
 
     this.participants.forEach((id) => this.sendSecret(id));
-    this.duration = this.mode === 'draw' || this.mode === 'guest' ? DRAW_MS : WRITE_MS;
+    this.duration = this.mode === 'guest' ? GUEST_WRITE_MS : this.mode === 'draw' ? DRAW_MS : WRITE_MS;
     this.endsAt = Date.now() + this.duration;
     this.setTimer(this.duration + WRITE_GRACE_MS, () => this.afterWrite());
     this.emit();
@@ -786,16 +792,52 @@ export class HostEngine {
   // Guest Star terms come from the chosen category's bank (100+
   // terms each). Terms never repeat within a host session: the used
   // set spans games, and only resets when the bank is exhausted.
-  private takeGuestTerms(n: number): string[] {
+  // Deals every participant a hand of GUEST_OPTIONS distinct stars
+  // from the current category. Hands never overlap within a round
+  // while the bank can cover them (the small Memes bank refills
+  // mid-deal at big tables, where an overlap becomes possible).
+  // Only the star a player actually PICKS joins the session used-set,
+  // so unpicked options come back in later rounds.
+  private takeGuestOptions(): string[][] {
     const cat = guestCategory(this.guestCategory);
-    let pool = cat.terms.filter((t) => !this.usedGuestTerms.has(`${cat.key}:${t.toLowerCase()}`));
-    if (pool.length < n) {
-      cat.terms.forEach((t) => this.usedGuestTerms.delete(`${cat.key}:${t.toLowerCase()}`));
-      pool = [...cat.terms];
-    }
-    const picked = shuffle(pool).slice(0, n);
-    picked.forEach((t) => this.usedGuestTerms.add(`${cat.key}:${t.toLowerCase()}`));
-    return picked;
+    const key = (t: string) => `${cat.key}:${t.toLowerCase()}`;
+    let pool = shuffle(cat.terms.filter((t) => !this.usedGuestTerms.has(key(t))));
+    const dealt = new Set<string>();
+    return this.participants.map(() => {
+      const hand: string[] = [];
+      while (hand.length < GUEST_OPTIONS) {
+        if (!pool.length) {
+          pool = shuffle(cat.terms.filter((t) => !dealt.has(key(t)) && !hand.includes(t)));
+          if (!pool.length) break;
+        }
+        const term = pool.pop()!;
+        hand.push(term);
+        dealt.add(key(term));
+      }
+      return hand;
+    });
+  }
+
+  // Locks a Guest Star player's star in: records the word (and the
+  // Memes reference picture, when the category carries one), marks
+  // it used for the session, and re-sends the private state.
+  private assignGuestTerm(id: string, term: string) {
+    const cat = guestCategory(this.guestCategory);
+    this.usedGuestTerms.add(`${cat.key}:${term.toLowerCase()}`);
+    const ref = cat.refs?.[term];
+    this.secrets[id] = { ...this.secrets[id], round: this.round, word: term, ...(ref ? { ref } : {}) };
+    this.sendSecret(id);
+  }
+
+  // Guest Star: the player picks which of their dealt stars to draw.
+  pick(id: string, term: string): boolean {
+    if (this.mode !== 'guest' || this.phase !== 'write' || !this.participants.includes(id)) return false;
+    const secret = this.secrets[id];
+    if (!secret?.options || secret.word) return false;
+    if (!secret.options.includes(term)) return false;
+    this.assignGuestTerm(id, term);
+    this.emit();
+    return true;
   }
 
   // The answer as the room sees it during a Guest Star guess: one
@@ -1087,6 +1129,13 @@ export class HostEngine {
       // secrets until the vote resolves.
       this.sabotagedOwner = shuffle([...this.participants])[0];
       this.sabotageTwist = shuffle(TWISTS)[0];
+    }
+    // Guest Star players who never picked get their first option,
+    // so everyone has a star before jobs are built.
+    if (this.mode === 'guest') {
+      this.participants.forEach((id) => {
+        if (!this.secrets[id]?.word && this.secrets[id]?.options?.length) this.assignGuestTerm(id, this.secrets[id].options[0]);
+      });
     }
     this.phase = 'generating';
     this.endsAt = 0;

@@ -268,8 +268,10 @@ structure, and confetti finish. Classic retains the rules and scoring above.
 - **Guest Star:** the host picks a category in the lobby — Animals, Movies,
   Food & Drink, Sports or Famous Places with 100+ drawable terms each in
   `lib/guest.ts`, or Memes, which keeps only the 20 most popular. Every
-  player is dealt one term from the category (terms never repeat within a
-  host session) and draws it in 30 seconds. Meme painters privately get the
+  player is dealt **4 stars** from the category and picks the one they want
+  to draw (45 seconds for pick + drawing; picked stars never repeat within
+  a host session, and anyone who never picks is auto-dealt their first
+  option so the round never stalls). Meme painters privately get the
   original meme picture from the web beside their canvas as a reference
   (hosted on the Know Your Meme / imgflip CDNs — never AI-generated). The
   AI then redraws every sketch as a **loose lookalike** — similar in spirit,

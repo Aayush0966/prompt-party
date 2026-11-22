@@ -28,6 +28,8 @@ export interface GameApi {
   setMode: (mode: GameMode) => void;
   setGuestCategory: (key: string) => void;
   submitTextGuess: (text: string) => void;
+  /** Guest Star: pick which dealt star to draw. */
+  pickGuestTerm: (term: string) => void;
   submitSketch: (image: string) => void;
   submitVote: (target: string) => void;
   sendChat: (text: string) => void;
@@ -187,6 +189,7 @@ export function useGame(): GameApi {
     else if (m.t === 'vote') eng.vote(m.id, m.target);
     else if (m.t === 'guess') eng.guess(m.id, m.imgId, m.target, m.at);
     else if (m.t === 'guess-text') eng.guessText(m.id, m.text, m.at);
+    else if (m.t === 'pick') eng.pick(m.id, m.term);
     else if (m.t === 'leave') eng.leave(m.id);
   }, []);
 
@@ -471,6 +474,7 @@ export function useGame(): GameApi {
     },
     [sendToHost, view],
   );
+  const pickGuestTerm = useCallback((term: string) => { sendToHost({ t: 'pick', id: idRef.current, term }); }, [sendToHost]);
   const startGame = useCallback(() => engineRef.current?.start(), []);
   const skip = useCallback(() => engineRef.current?.skip(), []);
   const retryGeneration = useCallback(() => engineRef.current?.retryGeneration(), []);
@@ -618,6 +622,7 @@ export function useGame(): GameApi {
       engineRef.current?.setGuestCategory(key);
     },
     submitTextGuess,
+    pickGuestTerm,
     submitSketch: (image) => {
       // Sketches used to go out as one unchunked broadcast with no size
       // check: anything over the payload limit was silently dropped and the
