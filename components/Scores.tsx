@@ -3,7 +3,7 @@
 import type { GameApi } from '@/lib/useGame';
 import type { GameMode } from '@/lib/types';
 import { MODES } from '@/lib/modes';
-import { Button, Leaderboard } from './ui';
+import { Button, Dots, Leaderboard } from './ui';
 
 const MODE_KEYS = Object.keys(MODES) as GameMode[];
 
@@ -51,7 +51,7 @@ export default function Scores({ g }: { g: GameApi }) {
           </div>
         </div>
       ) : (
-        <p className="pb-2 text-center text-base font-extrabold">Waiting for the host…</p>
+        <p className="flex items-center justify-center gap-3 pb-2 text-center text-base font-extrabold">Waiting for the host <Dots /></p>
       )}
     </div>
   );

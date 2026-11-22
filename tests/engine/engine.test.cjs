@@ -282,7 +282,7 @@ test('Impostor conceals roles until voting, scores teams, picks a random imposto
       f.engine.vote(impostor, impostor); assert.equal(f.engine.snapshot().guessed.length, 0);
       f.ids.forEach(id => f.engine.vote(id, id === impostor ? f.ids.find(p => p !== id) : impostor));
       const result = f.engine.snapshot().impostorResult;
-      assert.equal(result.impostor, impostor); assert.equal(result.caught, true);
+      assert.deepEqual(result.impostors, [impostor]); assert.equal(result.caught, true);
       assert.equal(Object.keys(f.engine.snapshot().imageOwners).length, 4);
       f.engine.skip();
       const delta = f.engine.snapshot().roundDelta;
@@ -294,6 +294,41 @@ test('Impostor conceals roles until voting, scores teams, picks a random imposto
     assert.ok(impostors.every(id => f.ids.includes(id)));
     assert.equal(f.engine.snapshot().phase, 'final');
     f.engine.reset(); assert.equal(f.engine.snapshot().impostorResult, null);
+  } finally { f.restore(); }
+});
+
+test('Impostor deals two impostors at six players, they know each other, and catching one pays the team', async () => {
+  const f = fixture('impostor', 6);
+  try {
+    f.engine.start();
+    const words = f.ids.map(id => f.secret(id).word);
+    // Exactly two players hold the cousin word.
+    const cousin = words.find(w => words.filter(x => x === w).length === 2);
+    const pair = f.ids.filter(id => f.secret(id).word === cousin);
+    assert.equal(pair.length, 2, 'two impostors share the cousin word');
+    assert.equal(f.engine.snapshot().impostorCount, 2);
+    // Each impostor is told who the other one is, and nobody else is told.
+    assert.equal(f.secret(pair[0]).partner, pair[1]);
+    assert.equal(f.secret(pair[1]).partner, pair[0]);
+    f.ids.filter(id => !pair.includes(id)).forEach(id => assert.equal(f.secret(id).partner, undefined));
+    f.ids.forEach(id => f.engine.prompt(id, `a picture of ${f.secret(id).word}`));
+    await f.advance(900);
+    assert.equal(f.engine.snapshot().phase, 'discuss');
+    await f.advance(30000);
+    assert.equal(f.engine.snapshot().phase, 'vote');
+    // The team votes one impostor out; the voted-out impostor votes for a
+    // team member instead, so the count is 5-1.
+    f.ids.forEach(id => f.engine.vote(id, id === pair[0] ? f.ids.find(p => p !== id && !pair.includes(p)) : pair[0]));
+    const result = f.engine.snapshot().impostorResult;
+    assert.deepEqual([...result.impostors].sort(), [...pair].sort());
+    assert.equal(result.caught, true);
+    assert.equal(result.eliminated, pair[0]);
+    // The delta is only settled once the reveal is skipped to the scores
+    // phase, same as the four-player test above.
+    f.engine.skip();
+    const delta = f.engine.snapshot().roundDelta;
+    pair.forEach(id => assert.equal(delta[id], 0, 'a caught round pays no impostor'));
+    f.ids.filter(id => !pair.includes(id)).forEach(id => assert.equal(delta[id], 200));
   } finally { f.restore(); }
 });
 
@@ -311,7 +346,7 @@ test('Impostor plays with two players, ties mean survival, and the impostor is r
     const r2 = two.engine.snapshot().impostorResult;
     assert.equal(r2.caught, false, 'a 1-1 tie lets the impostor survive');
     assert.equal(r2.eliminated, null);
-    assert.equal(two.engine.snapshot().players.find(p => p.id === r2.impostor).score, 300);
+    assert.equal(two.engine.snapshot().players.find(p => p.id === r2.impostors[0]).score, 300);
   } finally { two.restore(); }
   const f = fixture('impostor', 3);
   try {
@@ -321,7 +356,7 @@ test('Impostor plays with two players, ties mean survival, and the impostor is r
     f.engine.vote('p0', 'p1'); f.engine.vote('p1', 'p2'); f.engine.vote('p2', 'p0');
     const r = f.engine.snapshot().impostorResult;
     assert.equal(r.caught, false); assert.equal(r.eliminated, null);
-    assert.equal(f.engine.snapshot().players.find(p => p.id === r.impostor).score, 300);
+    assert.equal(f.engine.snapshot().players.find(p => p.id === r.impostors[0]).score, 300);
     f.engine.skip(); f.engine.skip();
     // The next round draws a fresh impostor at random: it may be the same
     // player again, so the test only checks the round plays through with a
@@ -330,7 +365,8 @@ test('Impostor plays with two players, ties mean survival, and the impostor is r
     await f.advance(900); f.engine.skip();
     // No vote timer anymore: the round only resolves once everyone voted.
     f.engine.vote('p0', 'p1'); f.engine.vote('p1', 'p0'); f.engine.vote('p2', 'p0');
-    assert.ok(f.ids.includes(f.engine.snapshot().impostorResult.impostor));
+    assert.ok(f.ids.includes(f.engine.snapshot().impostorResult.impostors[0]));
+
   } finally { f.restore(); }
 });
 
@@ -666,7 +702,7 @@ test('Locking in starts silent background generation immediately in every mode w
   }
 });
 
-test('Failed local model shows clear error instead of demo art and supports retryGeneration', async () => {
+test('Failed generation shows a clear error and supports retryGeneration', async () => {
   const f = fixture('copy');
   let fail = true;
   global.fetch = async (_url, init) => {
@@ -674,15 +710,15 @@ test('Failed local model shows clear error instead of demo art and supports retr
     if (fail) {
       return { ok: false, status: 503, json: async () => ({ error: 'no-worker', message: 'No local GPU worker is connected to the relay.' }) };
     }
-    return { ok: true, json: async () => ({ image: 'data:image/svg+xml,real-local' }) };
+    return { ok: true, json: async () => ({ image: 'data:image/svg+xml,real-image' }) };
   };
   try {
     f.engine.start();
     await f.advance(50);
     const s = f.engine.snapshot();
     assert.equal(s.phase, 'generating');
-    assert.equal(s.demo, false);
-    assert.equal(s.genError, 'No local GPU worker is connected to the relay.');
+    assert.equal(s.genError, "AI image generation isn't available right now. Please try again later.");
+    assert.equal(s.genErrorKind, 'ai-unavailable');
     assert.equal(s.targetImage, '', 'no target is shown when its generation failed');
 
     fail = false;
@@ -692,8 +728,26 @@ test('Failed local model shows clear error instead of demo art and supports retr
     assert.equal(after.phase, 'write');
     assert.equal(after.round, 1);
     assert.equal(after.genError, '');
-    assert.equal(after.demo, false);
+    assert.equal(after.genErrorKind, '');
     assert.ok(after.targetImage, 'the retry delivers the target and opens the round');
+  } finally { f.restore(); }
+});
+
+test('Daily limit failure shows the limit message, not a generic outage', async () => {
+  const f = fixture('copy');
+  global.fetch = async (_url, init) => {
+    f.requests.push(JSON.parse(init.body));
+    return { ok: false, status: 429, json: async () => ({ error: 'limit-reached' }) };
+  };
+  try {
+    f.engine.start();
+    f.ids.forEach((id) => f.engine.prompt(id, `${id} dragon`));
+    await f.advance(50);
+    const s = f.engine.snapshot();
+    assert.equal(s.phase, 'generating');
+    assert.equal(s.genError, 'AI image generation limit reached for today. You can play again tomorrow.');
+    assert.equal(s.genErrorKind, 'limit-reached');
+    assert.equal(s.gallery.length, 0, 'no images are created when generation fails');
   } finally { f.restore(); }
 });
 

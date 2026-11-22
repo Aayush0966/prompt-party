@@ -51,7 +51,9 @@ export default function Write({ g }: { g: GameApi }) {
 
   const cardSubtitle =
     s.mode === 'impostor'
-      ? 'Keep your word secret. One player has a different word.'
+      ? s.impostorCount > 1
+        ? 'Keep your word secret. Two players have a different word.'
+        : 'Keep your word secret. One player has a different word.'
       : s.mode === 'sabotage'
         ? 'This round’s theme — prompt anything related to it'
         : 'This round’s challenge';

@@ -1,64 +1,129 @@
 require('../support/register.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { POST } = require('../../app/api/generate/route.ts');
+const { POST, __resetRateLimits } = require('../../app/api/generate/route.ts');
 const { SAMPLE_SKETCH: sketch } = require('../support/fakes.cjs');
-const { RELAY, clearProviderEnv, gpuRequest, ok, fails, withProviders } = require('../support/providers.cjs');
 
-clearProviderEnv();
+const CLOUDFLARE_URL = 'https://api.cloudflare.com/client/v4/accounts/test-acct/ai/run/';
 
-test('Generate API validates input and returns clear local-model errors when relay is unconfigured or unavailable', async () => {
+let ipSeq = 0;
+function request(body) {
+  return new Request('http://localhost/api/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-forwarded-for': `203.0.113.${++ipSeq}` },
+    body: JSON.stringify(body),
+  });
+}
+
+const cfOk = (image = 'aGVsbG8=') => async () => ({ ok: true, status: 200, json: async () => ({ result: { image }, success: true }) });
+const cfFail = (status, code) => async () => ({ ok: false, status, json: async () => ({ success: false, errors: [{ code, message: `provider ${status}` }] }) });
+
+// Runs fn with the Cloudflare credentials set and fetch stubbed to record
+// every call. Restores fetch and env afterwards.
+async function withCloudflare(stub, fn) {
+  const calls = [];
+  const savedAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const savedToken = process.env.CLOUDFLARE_API_TOKEN;
   const originalFetch = global.fetch;
-  const savedRelay = process.env.RELAY_URL;
-  const savedRoom = process.env.PARTY_ROOM_CODE;
-  const request = (body) => new Request('http://localhost/api/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'test-acct';
+  process.env.CLOUDFLARE_API_TOKEN = 'test-token';
+  global.fetch = async (url, init) => { calls.push({ url: String(url), init }); return stub(url, init); };
   try {
-    delete process.env.RELAY_URL;
-    delete process.env.PARTY_ROOM_CODE;
-
-    let res = await POST(request({}));
-    assert.equal(res.status, 400);
-
-    res = await POST(request({ prompt: 'mystery', sketch: 'https://bad' }));
-    assert.equal(res.status, 400);
-
-    res = await POST(request({ prompt: 'mystery', sketch }));
-    let json = await res.json();
-    assert.equal(res.status, 503);
-    assert.equal(json.error, 'relay-unconfigured');
-    assert.ok(json.message.includes('RELAY_URL'));
-    assert.equal(json.image, undefined);
+    __resetRateLimits();
+    await fn(calls);
   } finally {
     global.fetch = originalFetch;
-    if (savedRelay === undefined) delete process.env.RELAY_URL; else process.env.RELAY_URL = savedRelay;
-    if (savedRoom === undefined) delete process.env.PARTY_ROOM_CODE; else process.env.PARTY_ROOM_CODE = savedRoom;
+    if (savedAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = savedAccount;
+    if (savedToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = savedToken;
   }
+}
+
+function assertNoPollinations(calls) {
+  assert.ok(calls.length >= 1, 'expected at least one provider call');
+  assert.ok(calls.every((c) => c.url.startsWith(CLOUDFLARE_URL)), 'every call must go to Workers AI');
+  assert.ok(calls.every((c) => !c.url.includes('pollinations')), 'Pollinations must never be called');
+}
+
+test('Generate API validates input', async () => {
+  __resetRateLimits();
+  let res = await POST(request({}));
+  assert.equal(res.status, 400);
+  res = await POST(request({ prompt: 'x'.repeat(301) }));
+  assert.equal(res.status, 400);
+  res = await POST(request({ prompt: 'mystery', sketch: 'https://bad' }));
+  assert.equal(res.status, 400);
 });
 
-test('Generate API has no artificial rate limit, prompt length cap, or body size cap for local model usage', async () => {
-  await withProviders({ [RELAY]: ok({ image: 'gpu-ok' }) }, async (calls) => {
-    for (let i = 0; i < 30; i++) {
-      const res = await POST(gpuRequest('203.0.113.1', { prompt: `prompt ${i}` }));
-      assert.equal(res.status, 200);
-    }
-    const longPrompt = 'a'.repeat(1500);
-    const bigSketch = `data:image/jpeg;base64,${Buffer.from('x'.repeat(130000)).toString('base64')}`;
-    const res = await POST(gpuRequest('203.0.113.1', { prompt: longPrompt, sketch: bigSketch }));
+test('Generate API returns a real Workers AI image and never calls Pollinations', async () => {
+  await withCloudflare(cfOk(), async (calls) => {
+    const res = await POST(request({ prompt: 'a red apple' }));
+    const json = await res.json();
     assert.equal(res.status, 200);
-    assert.equal(calls.length, 31);
-    assert.equal(JSON.parse(calls[30].init.body).prompt, longPrompt);
+    assert.equal(json.image, 'data:image/jpeg;base64,aGVsbG8=');
+    assert.equal(json.demo, false);
+    assertNoPollinations(calls);
+
+    const sketchRes = await POST(request({ prompt: 'a cat', sketch }));
+    const sketchJson = await sketchRes.json();
+    assert.equal(sketchRes.status, 200);
+    assert.equal(sketchJson.image, 'data:image/jpeg;base64,aGVsbG8=');
+    assert.equal(sketchJson.demo, false);
+    assertNoPollinations(calls);
   });
 });
 
-test('Generate API uses only the local GPU relay and never calls cloud providers or returns demo art', async () => {
-  await withProviders({ [RELAY]: fails(503, { error: 'no-worker' }) }, async (calls) => {
-    const res = await POST(gpuRequest('203.0.113.20', { prompt: 'a red apple' }));
+test('Daily limit returns 429 limit-reached with no image and no fallback', async () => {
+  await withCloudflare(cfFail(429, 4006), async (calls) => {
+    const res = await POST(request({ prompt: 'a red apple' }));
+    const json = await res.json();
+    assert.equal(res.status, 429);
+    assert.equal(json.error, 'limit-reached');
+    assert.equal(json.image, undefined);
+    assertNoPollinations(calls);
+  });
+});
+
+test('Other provider failures return 503 ai-unavailable with no image and no fallback', async () => {
+  await withCloudflare(cfFail(500, 1000), async (calls) => {
+    const res = await POST(request({ prompt: 'a red apple' }));
     const json = await res.json();
     assert.equal(res.status, 503);
-    assert.equal(json.error, 'no-worker');
-    assert.ok(json.message.includes('No local GPU worker'));
+    assert.equal(json.error, 'ai-unavailable');
     assert.equal(json.image, undefined);
-    assert.equal(calls.length, 1);
-    assert.ok(calls[0].url.startsWith(RELAY));
+    assertNoPollinations(calls);
+  });
+});
+
+test('Missing Cloudflare credentials return 503 ai-unavailable with no image', async () => {
+  const savedAccount = process.env.CLOUDFLARE_ACCOUNT_ID;
+  const savedToken = process.env.CLOUDFLARE_API_TOKEN;
+  const originalFetch = global.fetch;
+  let called = 0;
+  global.fetch = async () => { called++; throw new Error('must not fetch without credentials'); };
+  try {
+    delete process.env.CLOUDFLARE_ACCOUNT_ID;
+    delete process.env.CLOUDFLARE_API_TOKEN;
+    __resetRateLimits();
+    const res = await POST(request({ prompt: 'a red apple' }));
+    const json = await res.json();
+    assert.equal(res.status, 503);
+    assert.equal(json.error, 'ai-unavailable');
+    assert.equal(json.image, undefined);
+    assert.equal(called, 0);
+  } finally {
+    global.fetch = originalFetch;
+    if (savedAccount === undefined) delete process.env.CLOUDFLARE_ACCOUNT_ID; else process.env.CLOUDFLARE_ACCOUNT_ID = savedAccount;
+    if (savedToken === undefined) delete process.env.CLOUDFLARE_API_TOKEN; else process.env.CLOUDFLARE_API_TOKEN = savedToken;
+  }
+});
+
+test('Sketch limit failure returns 429 limit-reached with no fallback', async () => {
+  await withCloudflare(cfFail(429, 4006), async (calls) => {
+    const res = await POST(request({ prompt: 'a cat', sketch }));
+    const json = await res.json();
+    assert.equal(res.status, 429);
+    assert.equal(json.error, 'limit-reached');
+    assert.equal(json.image, undefined);
+    assertNoPollinations(calls);
   });
 });

@@ -78,5 +78,5 @@ test('Relay room-code rejection returns 403 with clear explanation', async () =>
 });
 
 test('Route tests leave the GPU environment variables as they found them', () => {
-  for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER']) assert.equal(process.env[key], undefined, `${key} leaked into later tests`);
+  for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER', 'DEPLOY_ENV']) assert.equal(process.env[key], undefined, `${key} leaked into later tests`);
 });

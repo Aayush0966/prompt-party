@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { GameApi } from '@/lib/useGame';
 import { cx } from '@/lib/util';
-import { Avatar, Button, MiniBoard } from './ui';
+import { Avatar, Button, Dots, MiniBoard } from './ui';
 
 export default function Reveal({ g }: { g: GameApi }) {
   return <RoundReveal g={g} />;
@@ -122,7 +122,7 @@ function RoundReveal({ g }: { g: GameApi }) {
           </Button>
         </div>
       ) : (
-        <p className="px-4 pb-4 pt-2 text-center text-base font-extrabold">Waiting for the host…</p>
+        <p className="flex items-center justify-center gap-3 px-4 pb-4 pt-2 text-center text-base font-extrabold">Waiting for the host <Dots /></p>
       )}
     </div>
   );

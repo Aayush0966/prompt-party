@@ -87,6 +87,16 @@ test('Home/lobby selectors and every new phase render meaningful controls and re
     i.engine.skip(); assert.ok(render('Impostor', api(i)).includes('Vote out the impostor'));
     i.engine.skip(); assert.ok(render('Impostor', api(i)).includes('was the impostor'));
   } finally { i.restore(); }
+  // Six players: the room hunts two impostors, the write screen says so,
+  // and the reveal names both.
+  const six = fixture('impostor', 6);
+  try {
+    six.engine.start(); assert.ok(render('Write', api(six)).includes('Two players have a different word'));
+    six.ids.forEach(id => six.engine.prompt(id, 'secret picture')); await six.advance(900);
+    assert.ok(render('Impostor', api(six)).includes('Party chat'));
+    six.engine.skip(); assert.ok(render('Impostor', api(six)).includes('Vote out the impostors'));
+    six.engine.skip(); assert.ok(render('Impostor', api(six)).includes('were the impostors'));
+  } finally { six.restore(); }
 });
 
 test('Scores and winner screens offer the host a mode change; text boxes hint that Enter submits', async () => {
@@ -445,12 +455,17 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
       assert.ok(html.includes('Quit to menu'), `${phase} has an exit`);
       assert.ok(html.includes('Leaving closes the room for everyone.'));
     }
-    g.view.state = { ...f.engine.snapshot(), phase: 'generating', genError: 'No local GPU worker is connected to the relay.' };
+    g.view.state = { ...f.engine.snapshot(), phase: 'generating', genError: 'AI unavailable. Try again.' };
     const errHtml = renderToStaticMarkup(React.createElement(module.exports.default));
-    assert.ok(errHtml.includes('Local model unavailable'));
-    assert.ok(errHtml.includes('No local GPU worker is connected to the relay.'));
-    assert.ok(errHtml.includes('Retry with local model'));
+    assert.ok(errHtml.includes('AI unavailable'));
+    assert.ok(errHtml.includes('AI unavailable. Try again.'));
+    assert.ok(errHtml.includes('Retry'));
     assert.ok(!errHtml.includes('demo art'));
+    g.view.state = { ...f.engine.snapshot(), phase: 'generating', genError: 'AI image generation limit reached for today. You can play again tomorrow.', genErrorKind: 'limit-reached' };
+    const limitHtml = renderToStaticMarkup(React.createElement(module.exports.default));
+    assert.ok(limitHtml.includes('Daily limit reached'));
+    assert.ok(limitHtml.includes('AI image generation limit reached for today. You can play again tomorrow.'));
+    assert.ok(limitHtml.includes('Retry'));
     g = { ...g, view: null, inviteCode: 'ABCD' };
     const html = renderToStaticMarkup(React.createElement(module.exports.default));
     assert.ok(html.includes('Join room ABCD')); assert.ok(html.includes('Your nickname'));
