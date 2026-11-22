@@ -32,7 +32,7 @@ export const MODES: Record<GameMode, { name: string; icon: string; description: 
     name: 'Guest Star',
     icon: '🌟',
     description: 'Pick a category. Draw your star. Type the guess.',
-    rules: '3 rounds. Needs 2+ players. The host picks a category — Animals, Movies, Memes and more — and everyone is dealt one term from it to draw in 30 seconds. The AI enhances each sketch into a clear, realistic image. Pictures are shown one by one: you get 60 seconds to type what it is, with no multiple choice. The answer hides behind dashes up top, and after 30 seconds a random letter is revealed every 5 seconds. Correct guesses earn 100 plus a speed bonus; a drawing nobody names earns its maker 100.',
+    rules: '3 rounds. Needs 2+ players. The host picks a category — Animals, Movies, Memes and more — and everyone is dealt 4 stars and picks one to draw. The AI redraws each sketch as a loose lookalike: similar, never exact. Pictures are shown one by one: you get 60 seconds to type what it is, with no multiple choice, and a nearly-right guess earns you alone a private “close” nudge. The answer hides behind dashes up top, and after 30 seconds a random letter is revealed every 5 seconds. Correct guesses earn 100 plus a speed bonus; a drawing nobody names earns its maker 100.',
   },
 };
 

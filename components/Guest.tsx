@@ -33,12 +33,21 @@ function DashPattern({ pattern }: { pattern: string }) {
 
 function MissFeed({ g }: { g: GameApi }) {
   const s = g.view!.state;
-  if (!s.guestMisses.length) return null;
+  const listRef = useRef<HTMLUListElement>(null);
+  const count = s.guestMisses.length;
+  // Chat behaviour: misses read top-to-bottom in arrival order and
+  // the feed pins itself to the newest guess at the bottom whenever
+  // one lands — no row is ever left half-clipped at the top.
+  useEffect(() => {
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [count]);
+  if (!count) return null;
   const byId = (id: string) => s.players.find((p) => p.id === id);
   return (
-    <ul className="no-scrollbar flex max-h-24 flex-col gap-1 overflow-y-auto pr-1" aria-label="Wrong guesses">
-      {[...s.guestMisses].reverse().map((m, i) => (
-        <li key={`${m.player}-${i}`} className="chunk flex animate-rise items-center gap-2 px-2.5 py-1 text-sm shadow-chunk-sm">
+    <ul ref={listRef} className="no-scrollbar flex max-h-28 flex-col gap-1 overflow-y-auto pr-1 [overflow-anchor:none]" aria-label="Wrong guesses">
+      {s.guestMisses.map((m, i) => (
+        <li key={`${m.player}-${i}`} className="chunk flex shrink-0 items-center gap-2 px-2.5 py-1 text-sm shadow-chunk-sm">
           <Avatar index={byId(m.player)?.avatar ?? 0} size={22} />
           <span className="font-extrabold">{byId(m.player)?.name ?? 'Someone'}</span>
           <span className="min-w-0 flex-1 truncate font-semibold text-ink/70">&ldquo;{m.text}&rdquo;</span>

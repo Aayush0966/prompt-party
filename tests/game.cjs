@@ -1324,7 +1324,7 @@ test('Route tests leave the GPU environment variables as they found them', () =>
   for (const key of ['RELAY_URL', 'PARTY_ROOM_CODE', 'GPU_WAIT_MS', 'GPU_WORKER', 'DEPLOY_ENV']) assert.equal(process.env[key], undefined, `${key} leaked into later tests`);
 });
 
-test('Guest Star deals distinct terms from the picked category, takes typed guesses and scores them', async () => {
+test('Guest Star deals 4 options per player to pick from, takes typed guesses and scores them', async () => {
   const f = fixture('guest');
   try {
     const { GUEST_CATEGORIES } = require('../lib/guest.ts');
@@ -1332,10 +1332,17 @@ test('Guest Star deals distinct terms from the picked category, takes typed gues
     assert.equal(f.engine.snapshot().guestCategory, 'movies');
     f.engine.start();
     const bank = GUEST_CATEGORIES.find((c) => c.key === 'movies').terms;
-    const dealt = f.ids.map((id) => f.secret(id).word);
-    assert.equal(new Set(dealt).size, 3, 'terms are distinct');
-    assert.ok(dealt.every((w) => bank.includes(w)), 'every term comes from the category bank');
-    assert.equal(f.engine.snapshot().duration, 30000, 'draw time matches Draw Bad');
+    const hands = f.ids.map((id) => f.secret(id).options);
+    assert.ok(hands.every((h) => Array.isArray(h) && h.length === 4), 'every player is dealt 4 options');
+    assert.ok(hands.every((h) => new Set(h).size === 4), 'options are distinct within a hand');
+    assert.equal(new Set(hands.flat()).size, 12, 'hands do not overlap while the bank can cover them');
+    assert.ok(hands.flat().every((w) => bank.includes(w)), 'every option comes from the category bank');
+    assert.ok(f.ids.every((id) => f.secret(id).word === undefined), 'no star is locked in before the pick');
+    assert.equal(f.engine.snapshot().duration, 45000, 'pick + draw time');
+    assert.equal(f.engine.pick(f.ids[0], 'Not An Option'), false);
+    assert.equal(f.engine.pick(f.ids[0], hands[0][2]), true);
+    assert.equal(f.secret(f.ids[0]).word, hands[0][2], 'the picked star becomes the secret word');
+    assert.equal(f.engine.pick(f.ids[0], hands[0][0]), false, 'a second pick is ignored');
     f.engine.setGuestCategory('animals');
     assert.equal(f.engine.snapshot().guestCategory, 'movies', 'mid-round category picks are ignored');
     f.ids.forEach((id) => f.engine.sketch(id, sketch));
@@ -1413,14 +1420,19 @@ test('Guest Star deals the web reference picture with meme terms only', () => {
     f.engine.setGuestCategory('memes');
     f.engine.start();
     for (const id of f.ids) {
+      assert.equal(f.secret(id).ref, undefined, 'no reference before the pick');
+      assert.equal(f.engine.pick(id, f.secret(id).options[0]), true);
       const sec = f.secret(id);
-      assert.equal(sec.ref, memes.refs[sec.word], 'the painter privately receives the reference for their meme');
+      assert.equal(sec.ref, memes.refs[sec.word], 'the painter privately receives the reference for their picked meme');
     }
   } finally { f.restore(); }
   const g = fixture('guest');
   try {
     g.engine.start();
-    for (const id of g.ids) assert.equal(g.secret(id).ref, undefined, 'animal terms carry no reference');
+    for (const id of g.ids) {
+      g.engine.pick(id, g.secret(id).options[0]);
+      assert.equal(g.secret(id).ref, undefined, 'animal terms carry no reference');
+    }
   } finally { g.restore(); }
 });
 
@@ -1438,8 +1450,9 @@ test('Guest Star generation asks for lookalikes, not exact depictions', async ()
   try {
     const { clearSubjectImagePrompt } = require('../lib/modes.ts');
     g.engine.start();
+    await g.advance(50000); // nobody picks or draws: after the write clock + grace, unpicked players auto-get their first option and fallback jobs generate from it
     const terms = g.ids.map((id) => g.secret(id).word);
-    await g.advance(40000); // nobody draws: after the write clock + grace, fallback jobs generate from the terms
+    assert.ok(terms.every(Boolean), 'every unpicked player was auto-assigned a star');
     const prompts = g.requests.map((r) => r.prompt);
     assert.ok(prompts.length >= 3, 'fallback jobs ran');
     for (const t of terms) assert.ok(!prompts.includes(clearSubjectImagePrompt(t)), `no exact-depiction prompt for ${t}`);
