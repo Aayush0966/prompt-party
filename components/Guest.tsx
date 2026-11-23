@@ -45,7 +45,7 @@ function MissFeed({ g }: { g: GameApi }) {
   if (!count) return null;
   const byId = (id: string) => s.players.find((p) => p.id === id);
   return (
-    <ul ref={listRef} className="no-scrollbar flex max-h-28 flex-col gap-1 overflow-y-auto pr-1 [overflow-anchor:none]" aria-label="Wrong guesses">
+    <ul ref={listRef} className="no-scrollbar flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto pr-1 [overflow-anchor:none]" aria-label="Wrong guesses">
       {s.guestMisses.map((m, i) => (
         <li key={`${m.player}-${i}`} className="chunk flex shrink-0 items-center gap-2 px-2.5 py-1 text-sm shadow-chunk-sm">
           <Avatar index={byId(m.player)?.avatar ?? 0} size={22} />
@@ -113,7 +113,7 @@ export default function GuestGuess({ g }: { g: GameApi }) {
 
       <MiniBoard players={s.players} meId={g.meId} />
 
-      <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto lg:flex-row lg:items-start lg:overflow-visible">
+      <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto lg:flex-row lg:items-stretch lg:overflow-visible">
         <div className="px-4 lg:flex-1">
           <div className="chunk relative mx-auto w-[min(100%,34dvh)] rotate-1 p-2 lg:w-[min(100%,50dvh)]">
             {img && !imgError ? (
@@ -137,7 +137,7 @@ export default function GuestGuess({ g }: { g: GameApi }) {
           </div>
         </div>
 
-        <section className="flex min-h-0 flex-col gap-3 px-4 pb-4 lg:flex-1">
+        <section className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4 lg:flex-1">
           {isMine ? (
             <p className="chunk px-4 py-4 text-center text-lg font-extrabold">
               You drew this star. Stay quiet and watch them sweat!
