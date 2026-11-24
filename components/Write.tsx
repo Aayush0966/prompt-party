@@ -17,6 +17,9 @@ export default function Write({ g }: { g: GameApi }) {
 
   const done = locked || s.submitted.includes(g.meId);
   const hasWord = s.mode === 'impostor' ? g.privateRound?.round === s.round && !!g.privateRound.word : true;
+  // Text-only Impostor: the line you write IS the clue everyone debates —
+  // no picture is drawn from it.
+  const textOnly = s.mode === 'impostor' && s.textOnly;
 
   const submit = () => {
     const t = text.trim();
@@ -70,7 +73,7 @@ export default function Write({ g }: { g: GameApi }) {
   const formSection = (
     <section className="flex flex-col gap-3">
       <label htmlFor="prompt" className="text-lg font-extrabold">
-        Write the prompt the AI will draw
+        {textOnly ? 'Describe your word in one line' : 'Write the prompt the AI will draw'}
       </label>
       <textarea
         id="prompt"
@@ -96,7 +99,9 @@ export default function Write({ g }: { g: GameApi }) {
       <div className="flex items-start justify-between gap-3 text-sm font-bold">
         <span>
           {s.mode === 'impostor'
-            ? 'Show your word through the image. Discuss the odd image out afterward.'
+            ? textOnly
+              ? 'Everyone will read your clue — don’t name the word. Discuss the odd clue out afterward.'
+              : 'Show your word through the image. Discuss the odd image out afterward.'
             : s.mode === 'sabotage'
               ? 'Prompt anything on the theme. The AI will secretly sabotage one player’s image — it could be yours.'
               : 'The AI will draw exactly what you write.'}

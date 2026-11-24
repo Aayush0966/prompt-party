@@ -20,6 +20,7 @@ export default function Generating({ g }: { g: GameApi }) {
     return () => clearInterval(t);
   }, []);
   const pct = s.genTotal ? Math.round((s.genDone / s.genTotal) * 100) : 0;
+  const limitReached = s.genErrorKind === 'limit-reached';
 
   return (
     <div className="mx-auto flex min-h-0 w-full max-w-lg flex-1 flex-col items-center justify-center gap-6 no-scrollbar overflow-y-auto px-5 py-4 text-center">
@@ -36,7 +37,7 @@ export default function Generating({ g }: { g: GameApi }) {
         <span className="absolute inset-0 flex items-center justify-center text-6xl">{s.genError ? '⚠️' : '🎨'}</span>
       </div>
 
-      <h1 className="font-display text-5xl leading-none">{s.genError ? (s.genErrorKind === 'limit-reached' ? 'Daily limit reached' : 'AI unavailable') : 'The AI is painting'}</h1>
+      <h1 className="font-display text-5xl leading-none">{s.genError ? (limitReached ? 'Daily limit reached' : 'AI unavailable') : 'The AI is painting'}</h1>
 
       <div className="w-full">
         <div
@@ -70,12 +71,28 @@ export default function Generating({ g }: { g: GameApi }) {
         <div className="chunk flex max-w-md flex-col gap-3 border-tomato bg-white p-4 text-left shadow-chunk-sm" role="alert">
           <p className="text-sm font-extrabold uppercase tracking-wider text-tomato">Image generation failed</p>
           <p className="text-sm font-bold">{s.genError}</p>
+          {limitReached && (
+            <p className="text-sm font-bold">
+              The pictures run on a free daily limit, and today&apos;s is used up. It comes back tomorrow around 5:45 AM (midnight UTC) — no pictures until then, for anyone. Nothing is broken, and no fake pictures are shown instead.
+            </p>
+          )}
           {g.isHost ? (
-            <Button small tone="sun" onClick={g.retryGeneration}>
-              Retry
-            </Button>
+            <div className="flex flex-col gap-2">
+              {limitReached && (
+                <Button small tone="mint" onClick={g.switchToTextImpostor}>
+                  Keep playing: The Impostor, words only →
+                </Button>
+              )}
+              <Button small tone="sun" onClick={g.retryGeneration}>
+                Retry
+              </Button>
+            </div>
           ) : (
-            <p className="text-xs font-bold text-ink/70">Waiting for the host to retry…</p>
+            <p className="text-xs font-bold text-ink/70">
+              {limitReached
+                ? 'Waiting for the host — they can switch the room to The Impostor with words only, or retry.'
+                : 'Waiting for the host to retry…'}
+            </p>
           )}
         </div>
       )}

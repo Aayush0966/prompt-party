@@ -22,6 +22,25 @@ const MAX_PROMPT_CHARS = 300;
 
 const rateLimitHits = new Map<string, number[]>();
 
+// The free daily AI allocation is shared by every player, and there is no
+// API to ask Cloudflare how much is left — so the home screen cannot show
+// a live counter. What it CAN show is whether the limit has already been
+// hit today: the first 429/4006 stamps the UTC date in memory, and GET
+// answers from that stamp. Best-effort only (serverless instances do not
+// share memory), but it is honest: it never claims the AI is out when it
+// has not been seen to run out.
+const utcDay = () => new Date().toISOString().slice(0, 10);
+let limitHitDay = '';
+
+export async function GET() {
+  return NextResponse.json({ aiOut: limitHitDay !== '' && limitHitDay === utcDay() });
+}
+
+// Test hook: clear the limit-hit stamp. Not used by the route itself.
+export function __resetLimitFlag(): void {
+  limitHitDay = '';
+}
+
 function getClientIp(req: Request): string {
   const forwarded = req.headers.get('x-forwarded-for');
   if (forwarded) {
@@ -139,8 +158,11 @@ export async function POST(req: Request) {
     if (!res.ok || !b64) {
       // Daily free allocation used up: answer 429 so the client can say the
       // limit is reached for today instead of showing a fake picture.
+      // Remember the day, so the home screen can warn players before they
+      // start a game that needs pictures.
       const code = json?.errors?.[0]?.code;
       if (res.status === 429 || code === 4006 || String(code) === '4006') {
+        limitHitDay = utcDay();
         return NextResponse.json({ error: 'limit-reached' }, { status: 429 });
       }
       throw new Error(json?.errors?.[0]?.message || `Workers AI returned ${res.status}`);

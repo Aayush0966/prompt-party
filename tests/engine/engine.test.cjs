@@ -963,3 +963,94 @@ test('isCloseGuestGuess spots near misses and ignores wild ones', () => {
   assert.equal(isCloseGuestGuess('harold', 'Hide the Pain Harold'), false, 'one word of a long name is not close');
   assert.equal(isCloseGuestGuess('banana', 'Tiger'), false);
 });
+
+test('Text-only Impostor plays a full game on written clues with no images at all', async () => {
+  const f = fixture('impostor', 4);
+  try {
+    f.engine.setTextOnly(true);
+    assert.equal(f.engine.snapshot().textOnly, true, 'the lobby pick sticks');
+    f.engine.start();
+    for (let round = 1; round <= 3; round++) {
+      const words = f.ids.map((id) => f.secret(id).word);
+      const impostor = f.ids.find((id) => words.filter((w) => w === f.secret(id).word).length === 1);
+      assert.ok(impostor, 'each round deals a fresh impostor');
+      // Each player writes a one-line clue about their word.
+      f.ids.forEach((id) => f.engine.prompt(id, `a clue about ${f.secret(id).word}`));
+      await f.advance(100);
+      const s = f.engine.snapshot();
+      assert.equal(s.phase, 'discuss', 'no generating phase in text-only mode');
+      assert.equal(s.gallery.length, 0, 'no pictures are made');
+      assert.equal(f.requests.length, 0, 'no image generation is attempted');
+      assert.deepEqual(Object.keys(s.descriptions).sort(), [...f.ids].sort(), 'every player has a clue on the table');
+      f.ids.forEach((id) => assert.equal(s.descriptions[id], `a clue about ${f.secret(id).word}`));
+      // Clues are hidden again while the next round is being written.
+      await f.advance(30000); // discuss -> vote
+      assert.equal(f.engine.snapshot().phase, 'vote');
+      f.ids.forEach((id) => f.engine.vote(id, id === impostor ? f.ids.find((p) => p !== id) : impostor));
+      const result = f.engine.snapshot().impostorResult;
+      assert.equal(result.caught, true, 'the team catches the impostor from the clues');
+      assert.equal(result.word, f.secret(f.ids.find((id) => id !== impostor)).word, 'the reveal names the team word');
+      f.engine.skip(); // reveal -> scores
+      const delta = f.engine.snapshot().roundDelta;
+      assert.equal(delta[impostor], 0, 'a caught round pays no impostor');
+      assert.ok(f.ids.filter((id) => id !== impostor).every((id) => delta[id] === 200), 'the team earns 200 each');
+      f.engine.skip(); // scores -> next round (or final)
+    }
+    assert.equal(f.engine.snapshot().phase, 'final', 'three text-only rounds end the game');
+  } finally { f.restore(); }
+});
+
+test('Daily limit mid-game offers a switch: the round replays as text-only Impostor with scores kept', async () => {
+  const f = fixture('copy', 3);
+  global.fetch = async (_url, init) => {
+    f.requests.push(JSON.parse(init.body));
+    return { ok: false, status: 429, json: async () => ({ error: 'limit-reached' }) };
+  };
+  try {
+    assert.equal(f.engine.switchToTextImpostor(), false, 'no switch before any failure');
+    f.engine.start();
+    await f.advance(50);
+    let s = f.engine.snapshot();
+    assert.equal(s.phase, 'generating');
+    assert.equal(s.genErrorKind, 'limit-reached');
+    assert.equal(f.requests.length, 1, 'only the failed target was ever requested');
+    assert.equal(f.engine.switchToTextImpostor(), true, 'the host can switch from the limit screen');
+    s = f.engine.snapshot();
+    assert.equal(s.mode, 'impostor');
+    assert.equal(s.textOnly, true);
+    assert.equal(s.phase, 'write');
+    assert.equal(s.round, 1, 'the same round replays, it is not skipped');
+    assert.equal(s.genError, '');
+    assert.equal(s.genErrorKind, '');
+    // The replayed round plays on words: clues, discussion, vote, reveal.
+    const words = f.ids.map((id) => f.secret(id).word);
+    const impostor = f.ids.find((id) => words.filter((w) => w === f.secret(id).word).length === 1);
+    assert.ok(impostor, 'the replay deals a fresh impostor');
+    f.ids.forEach((id) => f.engine.prompt(id, `clue for ${f.secret(id).word}`));
+    await f.advance(100);
+    s = f.engine.snapshot();
+    assert.equal(s.phase, 'discuss');
+    assert.equal(Object.keys(s.descriptions).length, 3, 'every player has a clue on the table');
+    assert.equal(f.requests.length, 1, 'the switch triggers no image generation');
+    await f.advance(30000); // discuss -> vote
+    f.ids.forEach((id) => f.engine.vote(id, id === impostor ? f.ids.find((p) => p !== id) : impostor));
+    assert.equal(f.engine.snapshot().impostorResult.caught, true);
+    f.engine.skip(); // reveal -> scores
+    assert.equal(f.engine.snapshot().roundDelta[impostor], 0, 'the caught impostor earns nothing');
+  } finally { f.restore(); }
+});
+
+test('Text-only is a lobby pick for The Impostor only, and leaving Impostor drops it', () => {
+  const f = fixture('impostor', 3);
+  try {
+    f.engine.setTextOnly(true);
+    assert.equal(f.engine.snapshot().textOnly, true);
+    f.engine.setMode('copy');
+    assert.equal(f.engine.snapshot().textOnly, false, 'leaving Impostor drops the pick');
+    f.engine.setTextOnly(true);
+    assert.equal(f.engine.snapshot().textOnly, false, 'text-only means nothing for Copy the Picture');
+    f.engine.setMode('impostor');
+    f.engine.setTextOnly(true);
+    assert.equal(f.engine.snapshot().textOnly, true);
+  } finally { f.restore(); }
+});

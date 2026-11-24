@@ -26,7 +26,7 @@ export const GUEST_HINT_START_MS = 30000;
 export const GUEST_HINT_STEP_MS = 5000;
 
 const SAVED_FIELDS = [
-  'players', 'phase', 'mode', 'gameId', 'discussion', 'lastChat', 'secrets',
+  'players', 'phase', 'mode', 'textOnly', 'gameId', 'discussion', 'descriptions', 'lastChat', 'secrets',
   'sketches', 'sabotagedOwner', 'sabotageTwist', 'sabotagePrompt', 'sabotageAiPrompt', 'sabotageResult', 'impostors', 'words', 'wordPairs', 'choices', 'nextMode',
   'impostorResult', 'copyTargets', 'targetPrompt', 'targetImageId', 'targetPending', 'copyResult', 'drafts', 'round', 'challenges',
   'endsAt', 'duration', 'rev', 'participants', 'prompts', 'submitted',
@@ -74,6 +74,8 @@ interface Entry {
 
 export interface EngineOptions {
   mode?: GameMode;
+  /** Start as text-only Impostor (no AI pictures). Only meaningful with mode 'impostor'. */
+  textOnly?: boolean;
   code: string;
   hostId: string;
   hostName: string;
@@ -92,6 +94,10 @@ export class HostEngine {
   private players: Player[] = [];
   private phase: Phase = 'lobby';
   private mode: GameMode = 'copy';
+  // Text-only Impostor: the round is played with written clues and no
+  // AI pictures. `descriptions` holds each player's clue, by player id.
+  private textOnly = false;
+  private descriptions: Record<string, string> = {};
   // The host's next-game pick made on the winner screen. Kept separate
   // from `mode` (the mode of the game that just finished) so the
   // finished game's result screen never changes under the players;
@@ -176,6 +182,7 @@ export class HostEngine {
   constructor(o: EngineOptions, checkpoint?: string) {
     this.o = o;
     this.mode = o.mode || 'copy';
+    this.textOnly = !!o.textOnly;
     this.players.push({ id: o.hostId, name: cleanName(o.hostName) || 'Host', avatar: 0, score: 0, online: true });
     if (checkpoint) {
       let saved: any;
@@ -252,6 +259,10 @@ export class HostEngine {
     return {
       discussion: this.discussion.map((m) => ({ ...m })),
       mode: this.mode,
+      textOnly: this.mode === 'impostor' && this.textOnly,
+      // Clues are public only once the discussion starts; during the
+      // write phase they stay hidden so nobody copies a neighbour's clue.
+      descriptions: this.textOnly && ['discuss', 'vote', 'reveal'].includes(this.phase) ? { ...this.descriptions } : {},
       nextMode: this.nextMode,
       gameId: this.gameId,
       sabotageResult: this.sabotageResult ? { ...this.sabotageResult, votes: { ...this.sabotageResult.votes } } : null,
@@ -414,6 +425,9 @@ export class HostEngine {
 
   setMode(mode: GameMode) {
     if (!['copy', 'sabotage', 'draw', 'impostor', 'guest'].includes(mode)) return;
+    // Text-only only means anything for The Impostor: picking any other
+    // mode drops it, so a later game never silently starts picture-less.
+    if (mode !== 'impostor') this.textOnly = false;
     if (this.phase === 'lobby') {
       this.mode = mode;
       this.emit();
@@ -452,6 +466,42 @@ export class HostEngine {
     if (key === this.guestCategory) return;
     this.guestCategory = key;
     this.emit();
+  }
+
+  // Text-only Impostor (no pictures) is picked in the lobby, like a mode
+  // pick. It only means anything for The Impostor; other modes ignore it.
+  setTextOnly(v: boolean) {
+    if (this.phase !== 'lobby' && this.phase !== 'final') return;
+    if (this.mode !== 'impostor') return;
+    if (v === this.textOnly) return;
+    this.textOnly = v;
+    this.emit();
+  }
+
+  // The AI limit killed an image round mid-game: abandon the round and
+  // replay it as The Impostor with words instead of pictures. The round
+  // number and the scores stay put, so the room keeps playing instead of
+  // staring at a dead generating screen.
+  switchToTextImpostor(): boolean {
+    if (this.phase !== 'generating' || this.genErrorKind !== 'limit-reached') return false;
+    this.genToken++;
+    this.clearTimer();
+    this.imageCtrls.forEach((c) => c.abort());
+    this.imageCtrls.clear();
+    this.pregen.clear();
+    this.genResults.clear();
+    this.genError = '';
+    this.genErrorKind = '';
+    this.mode = 'impostor';
+    this.textOnly = true;
+    this.clearRoundState();
+    this.dealImpostor();
+    this.participants.forEach((id) => this.sendSecret(id));
+    this.duration = WRITE_MS;
+    this.endsAt = Date.now() + this.duration;
+    this.setTimer(this.duration + WRITE_GRACE_MS, () => this.afterWrite());
+    this.emit();
+    return true;
   }
 
   private sendSecret(id: string) {
@@ -544,6 +594,7 @@ export class HostEngine {
     this.genErrorKind = '';
     this.secrets = {};
     this.sketches = {};
+    this.descriptions = {};
     this.sabotagedOwner = '';
     this.sabotageTwist = '';
     this.sabotagePrompt = '';
@@ -609,17 +660,11 @@ export class HostEngine {
     void this.runGeneration();
   }
 
-  private nextRound() {
-    const online = this.players.filter((p) => p.online).map((p) => p.id);
-    if (online.length < this.minPlayers()) {
-      this.clearTimer();
-      this.phase = 'final';
-      this.endsAt = 0;
-      this.duration = 0;
-      this.emit();
-      return;
-    }
-    this.round++;
+  // Everything a fresh round clears. Shared by nextRound and by
+  // switchToTextImpostor, which replays the current round without
+  // incrementing it — so the round number and the participants stay
+  // exactly as they were.
+  private clearRoundState() {
     this.phase = 'write';
     this.prompts = {};
     this.drafts = {};
@@ -657,8 +702,38 @@ export class HostEngine {
     this.genErrorKind = '';
     this.pregen.clear();
     this.genResults.clear();
-    this.participants = online;
+    this.descriptions = {};
     this.roundStartScores = Object.fromEntries(this.players.map((p) => [p.id, p.score]));
+  }
+
+  // Deals the Impostor round's secret words: two impostors when the room
+  // has 6+ players, one otherwise. Both impostors share the cousin word,
+  // and each is told who the other is so they can play together instead
+  // of voting each other out.
+  private dealImpostor() {
+    const count = this.participants.length >= 6 ? 2 : 1;
+    this.impostors = shuffle(this.participants).slice(0, count);
+    this.words = this.takePair();
+    this.participants.forEach((id) => {
+      const isImp = this.impostors.includes(id);
+      const partner = isImp ? this.impostors.find((p) => p !== id) : undefined;
+      this.secrets[id] = { round: this.round, word: this.words[isImp ? 1 : 0], ...(partner ? { partner } : {}) };
+    });
+  }
+
+  private nextRound() {
+    const online = this.players.filter((p) => p.online).map((p) => p.id);
+    if (online.length < this.minPlayers()) {
+      this.clearTimer();
+      this.phase = 'final';
+      this.endsAt = 0;
+      this.duration = 0;
+      this.emit();
+      return;
+    }
+    this.round++;
+    this.clearRoundState();
+    this.participants = online;
 
     if (this.mode === 'sabotage') this.challenges[this.round - 1] = this.takeTheme();
 
@@ -680,17 +755,7 @@ export class HostEngine {
       return;
     }
     if (this.mode === 'impostor') {
-      // Two impostors when the room has 6+ players, one otherwise. Both
-      // impostors share the cousin word, and each is told who the other is
-      // so they can play together instead of voting each other out.
-      const count = this.participants.length >= 6 ? 2 : 1;
-      this.impostors = shuffle(this.participants).slice(0, count);
-      this.words = this.takePair();
-      this.participants.forEach((id) => {
-        const isImp = this.impostors.includes(id);
-        const partner = isImp ? this.impostors.find((p) => p !== id) : undefined;
-        this.secrets[id] = { round: this.round, word: this.words[isImp ? 1 : 0], ...(partner ? { partner } : {}) };
-      });
+      this.dealImpostor();
     } else if (this.mode === 'draw') {
       const subjects = this.takeSubjects(this.participants.length);
       this.participants.forEach((id, i) => (this.secrets[id] = { round: this.round, word: subjects[i] }));
@@ -764,7 +829,8 @@ export class HostEngine {
     this.prompts[id] = clean;
     delete this.drafts[id];
     this.submitted.push(id);
-    if (this.mode === 'copy' || this.mode === 'impostor' || this.mode === 'sabotage') {
+    // Text-only Impostor never generates: the written line IS the clue.
+    if (!this.textOnly && (this.mode === 'copy' || this.mode === 'impostor' || this.mode === 'sabotage')) {
       // Sabotage pre-generates the clean image on lock-in like the others;
       // if this player is later picked by the AI, that job's prompt key
       // won't match the AI rewrite and runGeneration generates it fresh.
@@ -1099,9 +1165,33 @@ export class HostEngine {
 
   private afterWrite() {
     if (this.phase !== 'write') return;
+    // Text-only Impostor skips generation entirely: the written lines
+    // are the round, so go straight to discussing them.
+    if (this.mode === 'impostor' && this.textOnly) {
+      this.startTextOnlyDiscuss();
+      return;
+    }
     // Missing prompts are filled with fallbacks while the generation
     // jobs are built, so a timed-out player never stalls the round.
     void this.generate();
+  }
+
+  // Text-only Impostor: no images are generated. Every player's written
+  // line becomes their card for the discussion, so the room debates the
+  // words instead of the pictures. The vote and the reveal are identical
+  // to the image version — scoring does not care how the clues were made.
+  private startTextOnlyDiscuss() {
+    if (this.phase !== 'write') return;
+    this.descriptions = {};
+    this.participants.forEach((id) => {
+      const text = (this.prompts[id] || '').trim();
+      this.descriptions[id] = text || 'No clue given — suspicious already.';
+    });
+    this.phase = 'discuss';
+    this.duration = DISCUSS_MS;
+    this.endsAt = Date.now() + this.duration;
+    this.setTimer(this.duration, () => this.startVote());
+    this.emit();
   }
 
   private buildJobPrompt(j: { prompt: string; aiPrompt?: string; sketch?: string; subject?: string }): string {

@@ -461,11 +461,14 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
     assert.ok(errHtml.includes('AI unavailable. Try again.'));
     assert.ok(errHtml.includes('Retry'));
     assert.ok(!errHtml.includes('demo art'));
+    assert.ok(!errHtml.includes('Keep playing'), 'a plain outage offers retry only, not the mode switch');
     g.view.state = { ...f.engine.snapshot(), phase: 'generating', genError: 'AI image generation limit reached for today. You can play again tomorrow.', genErrorKind: 'limit-reached' };
     const limitHtml = renderToStaticMarkup(React.createElement(module.exports.default));
     assert.ok(limitHtml.includes('Daily limit reached'));
     assert.ok(limitHtml.includes('AI image generation limit reached for today. You can play again tomorrow.'));
     assert.ok(limitHtml.includes('Retry'));
+    assert.ok(limitHtml.includes('Keep playing: The Impostor, words only'), 'the limit screen offers a no-pictures way forward');
+    assert.ok(limitHtml.includes('5:45 AM'), 'the limit screen names the reset time');
     g = { ...g, view: null, inviteCode: 'ABCD' };
     const html = renderToStaticMarkup(React.createElement(module.exports.default));
     assert.ok(html.includes('Join room ABCD')); assert.ok(html.includes('Your nickname'));
@@ -523,4 +526,41 @@ test('Guest Star lobby offers categories and the guess screen shows dashes, a ty
     assert.ok(drawHtml.includes('Reference — copy this picture'), 'meme painters get a reference picture beside the canvas');
     assert.ok(drawHtml.includes(m.secret('p0').ref), 'the reference is the picked meme\'s own web image');
   } finally { m.restore(); }
+});
+
+test('Text-only Impostor shows written clues instead of pictures, and Home is honest about the AI limit', async () => {
+  const render = (name, g) => renderToStaticMarkup(React.createElement(require(`../../components/${name}.tsx`).default, { g }));
+  const api = (f) => ({ view: { state: f.engine.snapshot(), deadline: Date.now() + f.engine.snapshot().endsIn }, privateRound: f.secret('p0'), images: {}, mine: [], meId: 'p0', isHost: true, configured: true, busy: false, error: '', setMode() {}, setGuestCategory() {}, setTextOnly() {}, switchToTextImpostor() {}, submitTextGuess() {}, pickGuestTerm() {}, submitPrompt() {}, sendDraft() {}, submitSketch() {}, submitSabotage() {}, submitGuess() {}, submitVote() {}, sendChat() {}, clearError() {}, skip() {} });
+  const f = fixture('impostor', 3);
+  try {
+    // Home names the limit honestly before anyone starts.
+    const homeHtml = render('Home', api(f));
+    assert.ok(homeHtml.includes('free daily AI limit'), 'home names the free daily limit');
+    assert.ok(homeHtml.includes('5:45 AM'), 'home names the reset time');
+    assert.ok(homeHtml.includes('words only'), 'home offers the no-pictures way to play');
+    assert.ok(homeHtml.includes('/mascot.png'), 'home shows the mascot');
+    // The lobby offers the words-only toggle for The Impostor.
+    const lobbyHtml = render('Lobby', api(f));
+    assert.ok(lobbyHtml.includes('No pictures — words only'), 'lobby offers the text-only toggle');
+    assert.ok(lobbyHtml.includes('free daily AI limit'), 'lobby repeats the honest note');
+    // Play a text-only round: clues, not pictures.
+    f.engine.setTextOnly(true);
+    f.engine.start();
+    f.ids.forEach((id) => f.engine.prompt(id, `clue for ${f.secret(id).word}`));
+    await f.advance(100);
+    assert.equal(f.engine.snapshot().phase, 'discuss');
+    const discussHtml = render('Impostor', api(f));
+    assert.ok(discussHtml.includes('clue for'), 'the discussion shows the written clues');
+    assert.ok(!discussHtml.includes('<img'), 'no pictures in text-only mode');
+    assert.ok(discussHtml.includes('No pictures this game'), 'the screen says why there are no pictures');
+    // The write screen asks for a clue, not a picture prompt.
+    const g2 = fixture('impostor', 3);
+    try {
+      g2.engine.setTextOnly(true);
+      g2.engine.start();
+      const writeHtml = render('Write', api(g2));
+      assert.ok(writeHtml.includes('Describe your word in one line'), 'the write screen asks for a clue');
+      assert.ok(!writeHtml.includes('Write the prompt the AI will draw'), 'no picture prompt in text-only mode');
+    } finally { g2.restore(); }
+  } finally { f.restore(); }
 });
