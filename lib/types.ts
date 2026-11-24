@@ -61,6 +61,13 @@ export interface CopyResult {
 export interface GameState {
   discussion: { id: string; player: string; text: string }[];
   mode: GameMode;
+  /** True when this game is The Impostor played with written clues and no
+      AI pictures — picked by the host in the lobby, or switched to when
+      the daily AI image limit runs out mid-game. */
+  textOnly: boolean;
+  /** Text-only Impostor only: each player's written clue, by player id.
+      Published from the discussion onward; empty in every other mode. */
+  descriptions: Record<string, string>;
   /** Host's next-game mode pick made on the winner screen; null = same as mode. */
   nextMode: GameMode | null;
   gameId: string;

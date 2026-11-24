@@ -26,6 +26,12 @@ export interface GameApi {
   reconnecting: boolean;
   requestRoundDetails: () => void;
   setMode: (mode: GameMode) => void;
+  /** True when the current game is text-only Impostor (no AI pictures). */
+  textOnly: boolean;
+  /** Host only, lobby only: play The Impostor with written clues, no pictures. */
+  setTextOnly: (v: boolean) => void;
+  /** Host only: when the AI limit kills an image round, replay it as text-only Impostor. */
+  switchToTextImpostor: () => void;
   setGuestCategory: (key: string) => void;
   submitTextGuess: (text: string) => void;
   /** Guest Star: pick which dealt star to draw. */
@@ -43,7 +49,7 @@ export interface GameApi {
   error: string;
   closed: boolean;
   configured: boolean;
-  createRoom: (name: string, mode?: GameMode) => Promise<void>;
+  createRoom: (name: string, mode?: GameMode, textOnly?: boolean) => Promise<void>;
   joinRoom: (code: string, name: string) => Promise<void>;
   submitPrompt: (text: string) => void;
   sendDraft: (text: string) => void;
@@ -305,7 +311,7 @@ export function useGame(): GameApi {
     (Object.values(ch.presenceState()) as any[][]).flat().some((p: any) => p && p.host);
 
   const createRoom = useCallback(
-    async (name: string, mode: GameMode = 'copy', recovery?: { room: RoomSession; checkpoint: string }) => {
+    async (name: string, mode: GameMode = 'copy', textOnly = false, recovery?: { room: RoomSession; checkpoint: string }) => {
       setError('');
       if (!getSupabase()) {
         setError('This party is offline right now — try again in a bit.');
@@ -370,6 +376,10 @@ export function useGame(): GameApi {
               });
             },
           }, recovery?.checkpoint);
+          // Text-only Impostor picked on the home screen: the lobby is
+          // already open and the mode is Impostor, so the pick applies.
+          // (Recovery restores textOnly from the checkpoint instead.)
+          if (textOnly) engineRef.current.setTextOnly(true);
           engineRef.current.refillWords();
           saveRoomSession({ code, name, role: 'host', mode });
           await ch.track({ id, name, host: true });
@@ -585,7 +595,7 @@ export function useGame(): GameApi {
       return;
     }
     const recover = room.role === 'host'
-      ? createRoom(room.name, room.mode, { room, checkpoint: checkpoint! })
+      ? createRoom(room.name, room.mode, false, { room, checkpoint: checkpoint! })
       : joinRoom(room.code, room.name);
     void recover.finally(() => setRestoring(false));
   }, [createRoom, joinRoom]);
@@ -617,6 +627,13 @@ export function useGame(): GameApi {
     setMode: (mode) => {
       engineRef.current?.setMode(mode);
       engineRef.current?.refillWords();
+    },
+    textOnly: view?.state.textOnly ?? false,
+    setTextOnly: (v) => {
+      engineRef.current?.setTextOnly(v);
+    },
+    switchToTextImpostor: () => {
+      engineRef.current?.switchToTextImpostor();
     },
     setGuestCategory: (key) => {
       engineRef.current?.setGuestCategory(key);

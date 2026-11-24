@@ -73,8 +73,11 @@ export default function Lobby({ g }: { g: GameApi }) {
             </div>
           </section>
 
-          <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} hideRules compact layout="rows" />
+          <ModeSelect value={s.mode} onChange={g.isHost ? g.setMode : undefined} hideRules compact layout="rows" textOnly={s.textOnly} onTextOnlyChange={g.isHost ? g.setTextOnly : undefined} />
           {s.mode === 'guest' && <GuestCategoryPicker g={g} compact />}
+          <p className="rounded-3xl border-[3px] border-ink bg-white/50 p-3 text-sm font-bold">
+            The pictures run on a free daily AI limit — on a busy day it can run out, and picture modes pause until tomorrow around 5:45 AM. The Impostor also works with words only.
+          </p>
         </div>
 
         <section className="flex flex-col gap-3 lg:min-h-0 lg:flex-1" aria-label="Players">

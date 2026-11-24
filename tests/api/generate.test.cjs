@@ -127,3 +127,20 @@ test('Sketch limit failure returns 429 limit-reached with no fallback', async ()
     assertNoPollinations(calls);
   });
 });
+
+test('GET reports the limit as out only after a limit failure, and only for today', async () => {
+  const { GET, __resetLimitFlag } = require('../../app/api/generate/route.ts');
+  __resetLimitFlag();
+  let res = await GET();
+  assert.equal((await res.json()).aiOut, false, 'a fresh day reports the AI as available');
+  await withCloudflare(cfFail(429, 4006), async () => {
+    const fail = await POST(request({ prompt: 'a red apple' }));
+    assert.equal(fail.status, 429);
+    assert.equal((await fail.json()).error, 'limit-reached');
+  });
+  res = await GET();
+  assert.equal((await res.json()).aiOut, true, 'after a limit failure the home screen can warn players');
+  __resetLimitFlag();
+  res = await GET();
+  assert.equal((await res.json()).aiOut, false);
+});

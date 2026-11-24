@@ -7,7 +7,9 @@ import { MODES } from '@/lib/modes';
 // whatever sits below them; the default grid suits wide screens.
 // On short screens the per-mode description steps aside — the name
 // and icon carry the choice, and the rules line still explains it.
-export default function ModeSelect({ value, onChange, hideRules, compact, layout }: { value: GameMode; onChange?: (mode: GameMode) => void; hideRules?: boolean; compact?: boolean; layout?: 'grid' | 'rows' }) {
+// When The Impostor is picked, the host can also turn on words-only
+// play (no AI pictures) — the fallback when the daily AI limit is out.
+export default function ModeSelect({ value, onChange, hideRules, compact, layout, textOnly, onTextOnlyChange }: { value: GameMode; onChange?: (mode: GameMode) => void; hideRules?: boolean; compact?: boolean; layout?: 'grid' | 'rows'; textOnly?: boolean; onTextOnlyChange?: (v: boolean) => void }) {
   const modes = (Object.keys(MODES) as GameMode[]).filter(mode => onChange || mode === value);
   return <section className="flex flex-col gap-2" aria-label="Game mode">
     <h2 className={`font-display ${compact ? 'text-lg' : 'text-2xl'}`}>{onChange ? 'Pick your party' : 'The host picked'}</h2>
@@ -23,6 +25,15 @@ export default function ModeSelect({ value, onChange, hideRules, compact, layout
         </>}
       </button>)}
     </div>
+    {value === 'impostor' && onTextOnlyChange && (
+      <button type="button" aria-pressed={!!textOnly} onClick={() => onTextOnlyChange(!textOnly)} className={`chunk flex items-center gap-2 px-3 py-2 text-left transition-transform hover:-translate-y-0.5 active:translate-y-0.5 ${textOnly ? 'bg-mint' : 'bg-white'}`}>
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-ink bg-white text-xs font-extrabold" aria-hidden>{textOnly ? '✓' : ''}</span>
+        <span className="min-w-0">
+          <span className="block text-sm font-extrabold">No pictures — words only</span>
+          <span className="block text-xs font-bold text-ink/65">Play The Impostor with written clues. Good when the daily AI limit is out.</span>
+        </span>
+      </button>
+    )}
     {!hideRules && <p className="text-sm font-bold">{MODES[value].rules}</p>}
   </section>;
 }
