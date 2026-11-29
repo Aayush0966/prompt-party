@@ -114,7 +114,7 @@ export default function Draw({ g }: { g: GameApi }) {
   return <div className="mx-auto flex min-h-0 w-full max-w-xl flex-1 flex-col gap-3 overflow-hidden px-4 py-3 lg:max-w-6xl">
     <header className="flex items-center justify-between"><RoundPips round={s.round} total={s.totalRounds} /><TimerRing deadline={g.view!.deadline} duration={s.duration} /></header>
     <div className="no-scrollbar grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto lg:grid-cols-[340px_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:gap-x-6 lg:overflow-visible">
-    <section className="chunk p-4 text-center lg:col-start-1 lg:row-start-1"><p className="font-bold">Your secret drawing challenge</p><h1 className="font-display text-4xl">{g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving subject…'}</h1><p className="font-bold">{Math.round(s.duration / 1000)} seconds. Draw your subject clearly. No letters!</p>{g.privateRound?.round === s.round && g.privateRound.ref && refOk && (
+    <section className="chunk p-3 text-center sm:p-4 lg:col-start-1 lg:row-start-1"><p className="text-sm font-bold sm:text-base">Your secret drawing challenge</p><h1 className="font-display text-3xl sm:text-4xl">{g.privateRound?.round === s.round ? g.privateRound.word : 'Receiving subject…'}</h1><p className="font-bold">{Math.round(s.duration / 1000)} seconds. Draw your subject clearly. No letters!</p>{g.privateRound?.round === s.round && g.privateRound.ref && refOk && (
       <figure className="mt-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={g.privateRound.ref} alt="Reference picture of your meme — copy it" referrerPolicy="no-referrer" onError={() => setRefOk(false)} className="mx-auto max-h-28 w-auto max-w-full rounded-xl border-[3px] border-ink bg-white object-contain lg:max-h-48" />
@@ -122,7 +122,7 @@ export default function Draw({ g }: { g: GameApi }) {
       </figure>
     )}</section>
     <div className="flex items-start justify-center lg:col-start-2 lg:row-span-2 lg:row-start-1">
-    <canvas ref={canvas} width={BACKING} height={BACKING} aria-label="Drawing canvas. Drag to draw your secret subject." className="chunk mx-auto aspect-square w-[min(100%,384px,44dvh)] touch-none bg-white lg:w-[min(100%,58dvh)]" onPointerDown={e => {
+    <canvas ref={canvas} width={BACKING} height={BACKING} aria-label="Drawing canvas. Drag to draw your secret subject." className="chunk mx-auto aspect-square w-[min(100%,384px,34dvh)] touch-none bg-white lg:w-[min(100%,58dvh)]" onPointerDown={e => {
       if (done || !restored.current || now >= g.view!.deadline) return;
       e.currentTarget.setPointerCapture(e.pointerId); drawing.current = true;
       const ctx = e.currentTarget.getContext('2d')!; const [x, y] = point(e);
@@ -134,12 +134,15 @@ export default function Draw({ g }: { g: GameApi }) {
     <div className="flex flex-wrap justify-center gap-2">
       {['#17141F', '#FF4D4D', '#3DB8FF', '#31D6A0', '#FFD21F'].map(c => <button type="button" key={c} disabled={done} onClick={() => { setColor(c); setEraser(false); }} aria-label={`Ink ${c}`} aria-pressed={!eraser && color === c} className={`h-10 w-10 rounded-full border-[3px] border-ink ${!eraser && color === c ? 'ring-4 ring-white' : ''}`} style={{ background: c }} />)}
       <button type="button" disabled={done} onClick={() => setEraser(v => !v)} aria-label="Eraser" aria-pressed={eraser} className={`flex h-10 w-10 items-center justify-center rounded-full border-[3px] border-ink bg-white text-lg ${eraser ? 'ring-4 ring-white' : ''}`}>🧽</button>
-      <label className="flex items-center gap-2 font-bold">Brush <select aria-label="Brush size" disabled={done} value={size} onChange={e => setSize(Number(e.target.value))}><option value={4}>Thin</option><option value={7}>Medium</option><option value={16}>Thick</option></select></label>
+      <label className="flex items-center gap-2 font-bold">Brush <select aria-label="Brush size" disabled={done} value={size} onChange={e => setSize(Number(e.target.value))} className="min-h-[40px] rounded-xl border-[3px] border-ink bg-white px-2 text-base font-bold"><option value={4}>Thin</option><option value={7}>Medium</option><option value={16}>Thick</option></select></label>
       <Button small disabled={done} onClick={() => { clear(); save(); }}>Clear</Button>
     </div>
-    <Button tone="mint" disabled={done} onClick={submit}>{done ? 'Doodle locked in' : 'Finish doodle'}</Button>
-    <p className="text-center font-bold">{s.submitted.length} of {s.players.filter(p => p.online).length} ready. The AI will turn your sketch into a clear, realistic image.</p>
     </div>
     </div>
+    {/* Pinned below the scrolling area: the finish button is always on screen, even on short phones. */}
+    <footer className="flex shrink-0 flex-col gap-1.5 lg:mx-auto lg:w-full lg:max-w-md">
+      <Button tone="mint" disabled={done} onClick={submit}>{done ? 'Doodle locked in' : 'Finish doodle'}</Button>
+      <p className="text-center text-sm font-bold">{s.submitted.length} of {s.players.filter(p => p.online).length} ready. The AI will turn your sketch into a clear, realistic image.</p>
+    </footer>
   </div>;
 }

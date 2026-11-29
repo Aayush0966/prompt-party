@@ -5,24 +5,26 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        ink: '#17141F',
-        sky: '#3DB8FF',
-        sun: '#FFD21F',
-        bubblegum: '#FF5FA2',
-        mint: '#31D6A0',
-        tangerine: '#FF8A3D',
-        grape: '#B99BFF',
-        tomato: '#FF4D4D',
-        lime: '#8BE04E',
+        ink: 'rgb(var(--c-ink) / <alpha-value>)',
+        sky: 'rgb(var(--c-sky) / <alpha-value>)',
+        sun: 'rgb(var(--c-sun) / <alpha-value>)',
+        bubblegum: 'rgb(var(--c-bubblegum) / <alpha-value>)',
+        mint: 'rgb(var(--c-mint) / <alpha-value>)',
+        tangerine: 'rgb(var(--c-tangerine) / <alpha-value>)',
+        grape: 'rgb(var(--c-grape) / <alpha-value>)',
+        tomato: 'rgb(var(--c-tomato) / <alpha-value>)',
+        lime: 'rgb(var(--c-lime) / <alpha-value>)',
+        // Cards, fields and light buttons. Themes re-map it.
+        white: 'rgb(var(--c-paper) / <alpha-value>)',
       },
       fontFamily: {
         display: ['var(--font-display)', 'Impact', 'system-ui', 'sans-serif'],
         body: ['var(--font-body)', 'system-ui', 'sans-serif'],
       },
       boxShadow: {
-        chunk: '0 6px 0 0 #17141F',
-        'chunk-sm': '0 4px 0 0 #17141F',
-        'chunk-lg': '0 10px 0 0 #17141F',
+        chunk: 'var(--chunk-shadow)',
+        'chunk-sm': 'var(--chunk-shadow-sm)',
+        'chunk-lg': 'var(--chunk-shadow-lg)',
       },
       keyframes: {
         pop: {

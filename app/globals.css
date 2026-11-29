@@ -2,15 +2,51 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Theme tokens. Colours are space-separated RGB channels so Tailwind's
+   opacity modifiers (bg-ink/40) keep working. */
+:root {
+  /* Confetti Studio: the mascot's own sunny world. Deep navy ink, warm
+     white cards, paint-box colours, confetti instead of dots. */
+  --c-ink: 27 26 58;
+  --c-paper: 255 253 247;
+  --c-sky: 77 184 255;
+  --c-sun: 255 212 59;
+  --c-bubblegum: 255 107 172;
+  --c-mint: 46 214 161;
+  --c-tangerine: 255 145 77;
+  --c-grape: 167 139 250;
+  --c-tomato: 255 82 82;
+  --c-lime: 140 224 80;
+  --chunk-shadow: 0 6px 0 0 rgb(var(--c-ink));
+  --chunk-shadow-sm: 0 4px 0 0 rgb(var(--c-ink));
+  --chunk-shadow-lg: 0 10px 0 0 rgb(var(--c-ink));
+
+  --phase-home: rgb(var(--c-sun));
+  --phase-lobby: rgb(var(--c-sun));
+  --phase-write: rgb(var(--c-sky));
+  --phase-sabotage: rgb(var(--c-grape));
+  --phase-discuss: rgb(var(--c-mint));
+  --phase-vote: rgb(var(--c-mint));
+  --phase-generating: rgb(var(--c-bubblegum));
+  --phase-guess: rgb(var(--c-mint));
+  --phase-reveal: rgb(var(--c-tangerine));
+  --phase-scores: rgb(var(--c-grape));
+  --phase-final: rgb(var(--c-sun));
+  --phase-closed: rgb(var(--c-sun));
+  /* A soft light spill from the top over the confetti. */
+  --pattern: radial-gradient(120% 60% at 50% -10%, rgb(255 255 255 / 0.45), transparent 60%), url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='180'%20height='180'%20viewBox='0%200%20180%20180'%3E%3Cg%20opacity='.42'%20fill='none'%20stroke-width='4.5'%20stroke-linecap='round'%20stroke-linejoin='round'%3E%3Cpath%20d='M18%2030c6-8%2012%208%2018%200s12%208%2018%200'%20stroke='%23ff6bac'/%3E%3Cpath%20d='M118%20128c6-8%2012%208%2018%200s12%208%2018%200'%20stroke='%234db8ff'/%3E%3Cpath%20d='M140%2026l10%2016-18%202z'%20stroke='%232ed6a1'/%3E%3Cpath%20d='M30%20120l8%2014%208-14'%20stroke='%23ff914d'/%3E%3Cpath%20d='M92%2070v14M85%2077h14'%20stroke='%23a78bfa'/%3E%3C/g%3E%3Cg%20fill='%231b1a3a'%20opacity='.22'%3E%3Ccircle%20cx='70'%20cy='150'%20r='3.5'/%3E%3Ccircle%20cx='160'%20cy='88'%20r='3'/%3E%3Ccircle%20cx='100'%20cy='20'%20r='2.5'/%3E%3C/g%3E%3C/svg%3E");
+  --pattern-size: 100% 100%, 180px 180px;
+}
+
 html,
 body {
   height: 100%;
-  background: #3db8ff;
+  background: var(--phase-home);
 }
 
 body {
   font-family: var(--font-body), system-ui, sans-serif;
-  color: #17141f;
+  color: rgb(var(--c-ink));
   /* The whole game is one screen: it always fits the viewport height and
      never scrolls the page. Screens size themselves to 100dvh (see
      components/Game.tsx); longer content scrolls inside its own
@@ -22,13 +58,13 @@ body {
 }
 
 :focus-visible {
-  outline: 4px solid #17141f;
+  outline: 4px solid rgb(var(--c-ink));
   outline-offset: 3px;
   border-radius: 12px;
 }
 
 ::selection {
-  background: #ffd21f;
+  background: rgb(var(--c-sun));
 }
 
 @layer components {
@@ -46,12 +82,12 @@ body {
 
   .field {
     @apply w-full rounded-2xl border-[3px] border-ink bg-white px-4 py-3 text-lg font-bold text-ink placeholder:font-semibold placeholder:text-ink/40;
-    box-shadow: inset 0 4px 0 rgba(23, 20, 31, 0.1);
+    box-shadow: inset 0 4px 0 rgb(var(--c-ink) / 0.1);
   }
 
   .dots {
-    background-image: radial-gradient(rgba(23, 20, 31, 0.13) 2px, transparent 2.5px);
-    background-size: 28px 28px;
+    background-image: var(--pattern);
+    background-size: var(--pattern-size);
   }
 
   .no-scrollbar {
@@ -62,7 +98,7 @@ body {
   }
 
   .skeleton {
-    background: linear-gradient(100deg, #e9e4f5 30%, #ffffff 50%, #e9e4f5 70%);
+    background: linear-gradient(100deg, rgb(var(--c-ink) / 0.08) 30%, rgb(var(--c-paper)) 50%, rgb(var(--c-ink) / 0.08) 70%);
     background-size: 200% 100%;
   }
 }
@@ -75,4 +111,9 @@ body {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* Confetti Studio: the light spill paints once, the confetti tiles. */
+.dots {
+  background-repeat: no-repeat, repeat;
 }
