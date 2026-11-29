@@ -53,7 +53,7 @@ export default function Home({ g }: { g: GameApi }) {
         <picture className="[@media(max-height:800px)]:hidden"><source srcSet="/mascot.webp" type="image/webp" /><img src="/mascot.png" alt="Prompt Party mascot — a blue character with a paintbrush" width={80} height={80} className="h-20 w-20 rounded-3xl border-[3px] border-ink object-cover shadow-chunk-sm" /></picture>
         <p className="rounded-full border-[3px] border-ink bg-white px-4 py-1 text-xs font-extrabold uppercase tracking-widest shadow-chunk-sm">Your friends. Questionable art.</p>
         <h1 className="flex flex-wrap justify-center gap-x-5 font-display text-[clamp(2.2rem,8vh,5.25rem)] leading-[.95]" aria-label="Prompt Party" style={{ WebkitTextStroke: '7px rgb(var(--c-ink))', paintOrder: 'stroke fill', textShadow: '0 6px 0 rgb(var(--c-ink))' }}>
-          <span className="-rotate-3 text-white">Prompt</span><span className="rotate-2 text-sun">Party</span>
+          <span className="-rotate-3 text-white">Prompt</span><span className="rotate-2 text-bubblegum">Party</span>
         </h1>
         <p className="max-w-lg text-base font-bold sm:text-lg">Make ridiculous AI art. Blame your friends. Play again.</p>
         <div className="flex flex-wrap justify-center gap-x-5 gap-y-1 text-sm font-extrabold [@media(max-height:800px)]:hidden"><span>👥 2–8 players</span><span>🏆 3 rounds</span><span>✨ No accounts</span></div>
