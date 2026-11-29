@@ -18,20 +18,11 @@ import Scores from './Scores';
 import Final from './Final';
 import { Button } from './ui';
 
-const BG: Record<string, string> = {
-  home: '#3DB8FF',
-  lobby: '#3DB8FF',
-  write: '#FFD21F',
-  sabotage: '#B99BFF',
-  discuss: '#31D6A0',
-  vote: '#31D6A0',
-  generating: '#FF5FA2',
-  guess: '#31D6A0',
-  reveal: '#FF8A3D',
-  scores: '#B99BFF',
-  final: '#FFD21F',
-  closed: '#3DB8FF',
-};
+// Each phase has its own backdrop so players know where they are at a
+// glance. The colours live in app/globals.css (--phase-*) so a theme can
+// re-map them.
+const PHASES = ['home', 'lobby', 'write', 'sabotage', 'discuss', 'vote', 'generating', 'guess', 'reveal', 'scores', 'final', 'closed'];
+const BG: Record<string, string> = Object.fromEntries(PHASES.map((p) => [p, `var(--phase-${p})`]));
 
 export default function Game() {
   const g = useGame();
