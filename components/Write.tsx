@@ -111,7 +111,7 @@ export default function Write({ g }: { g: GameApi }) {
       <Button tone="mint" disabled={!text.trim() || done || timedOut} onClick={submit} className="w-full">
         {done ? 'Locked in' : timedOut ? 'Time’s up — moving on…' : 'Lock it in'}
       </Button>
-      {!done && !timedOut && <p className="text-center text-xs font-bold text-ink/65">or press Enter to lock it in · Shift+Enter for a new line</p>}
+      {!done && !timedOut && <p className="text-center text-xs font-bold text-ink/65 [@media(max-height:700px)]:hidden">or press Enter to lock it in · Shift+Enter for a new line</p>}
       {timedOut && !done && (
         <p role="status" className="chunk p-3 text-center font-bold">
           Time’s up — moving on…
@@ -127,7 +127,10 @@ export default function Write({ g }: { g: GameApi }) {
         <TimerRing deadline={deadline} duration={s.duration} />
       </header>
 
-      <section className="chunk -rotate-1 p-5 sm:p-7">
+      {/* The card and the form scroll together, so the lock-in button stays
+          reachable on short phones and with the on-screen keyboard open. */}
+      <div className="no-scrollbar -mx-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1 pb-1">
+      <section className="chunk -rotate-1 p-4 sm:p-7">
         <p className="text-base font-bold text-ink/70">{cardSubtitle}</p>
         <h1 className="font-display text-[clamp(2rem,7.5vw,3.4rem)] leading-[1.05]">{cardTitle}</h1>
         {s.mode === 'impostor' && wordMissing && !hasWord && (
@@ -138,8 +141,9 @@ export default function Write({ g }: { g: GameApi }) {
       </section>
 
       {formSection}
+      </div>
 
-      <ul className="mt-auto flex flex-wrap justify-center gap-4 pt-2" aria-label="Who has locked in">
+      <ul className="flex shrink-0 flex-wrap justify-center gap-4 [@media(max-height:700px)]:gap-2" aria-label="Who has locked in">
         {s.players.map((p) => {
           const ok = s.submitted.includes(p.id);
           return (
