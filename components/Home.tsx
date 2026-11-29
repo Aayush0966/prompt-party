@@ -13,6 +13,8 @@ export default function Home({ g }: { g: GameApi }) {
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [action, setAction] = useState<'host' | 'join' | null>(null);
+  // Phones show one panel at a time; wider screens show both side by side.
+  const [tab, setTab] = useState<'host' | 'join'>('host');
   // Whether the free daily AI picture limit has already been seen to run
   // out today. There is no live counter — the server only knows the limit
   // is out once a generation has actually hit it — so a "not out" answer
@@ -48,9 +50,9 @@ export default function Home({ g }: { g: GameApi }) {
       <header className="relative flex flex-col items-center gap-2 text-center">
         <span className="pointer-events-none absolute left-0 top-4 hidden -rotate-12 animate-floaty lg:block" aria-hidden><Avatar index={0} size={76} /></span>
         <span className="pointer-events-none absolute right-0 top-4 hidden rotate-12 animate-floaty lg:block" aria-hidden><Avatar index={2} size={76} /></span>
-        <img src="/mascot.png" alt="Prompt Party mascot — a blue character with a paintbrush" className="h-20 w-20 rounded-3xl border-[3px] border-ink object-cover shadow-chunk-sm [@media(max-height:800px)]:hidden" />
+        <picture className="[@media(max-height:800px)]:hidden"><source srcSet="/mascot.webp" type="image/webp" /><img src="/mascot.png" alt="Prompt Party mascot — a blue character with a paintbrush" width={80} height={80} className="h-20 w-20 rounded-3xl border-[3px] border-ink object-cover shadow-chunk-sm" /></picture>
         <p className="rounded-full border-[3px] border-ink bg-white px-4 py-1 text-xs font-extrabold uppercase tracking-widest shadow-chunk-sm">Your friends. Questionable art.</p>
-        <h1 className="flex flex-wrap justify-center gap-x-5 font-display text-[clamp(2.2rem,8vh,5.25rem)] leading-[.95]" aria-label="Prompt Party" style={{ WebkitTextStroke: '7px #17141F', paintOrder: 'stroke fill', textShadow: '0 6px 0 #17141F' }}>
+        <h1 className="flex flex-wrap justify-center gap-x-5 font-display text-[clamp(2.2rem,8vh,5.25rem)] leading-[.95]" aria-label="Prompt Party" style={{ WebkitTextStroke: '7px rgb(var(--c-ink))', paintOrder: 'stroke fill', textShadow: '0 6px 0 rgb(var(--c-ink))' }}>
           <span className="-rotate-3 text-white">Prompt</span><span className="rotate-2 text-sun">Party</span>
         </h1>
         <p className="max-w-lg text-base font-bold sm:text-lg">Make ridiculous AI art. Blame your friends. Play again.</p>
@@ -67,15 +69,23 @@ export default function Home({ g }: { g: GameApi }) {
 
       {g.error && <p role="alert" className="chunk animate-shake border-tomato bg-white p-4 font-bold">{g.error}</p>}
 
+      <div className="grid shrink-0 grid-cols-2 gap-1 rounded-2xl border-[3px] border-ink bg-white/60 p-1 md:hidden" role="group" aria-label="Host or join">
+        {(['host', 'join'] as const).map((t) => (
+          <button key={t} type="button" aria-pressed={tab === t} onClick={() => setTab(t)} className={`min-h-[48px] rounded-xl font-display text-lg transition-colors ${tab === t ? 'border-[3px] border-ink bg-sun shadow-chunk-sm' : 'border-[3px] border-transparent'}`}>
+            {t === 'host' ? '👑 Host' : '🎟️ Join'}
+          </button>
+        ))}
+      </div>
+
       <div className="grid shrink-0 auto-rows-max items-start gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <section className="chunk flex min-w-0 flex-col gap-3 p-3 sm:p-4" aria-labelledby="host-title">
+        <section className={`chunk min-w-0 flex-col gap-3 p-3 sm:p-4 ${tab === 'host' ? 'flex' : 'hidden md:flex'}`} aria-labelledby="host-title">
           <header className="flex items-center gap-3"><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-[3px] border-ink bg-sun text-2xl" aria-hidden>👑</span><div><h2 id="host-title" className="font-display text-3xl">Host a party</h2><p className="text-sm font-bold text-ink/65">You pick the mode. Friends bring the chaos.</p></div></header>
           <ModeSelect value={mode} onChange={setMode} hideRules compact textOnly={textOnly} onTextOnlyChange={setTextOnly} />
           <Button tone="sun" disabled={!nameOk || g.busy} onClick={create} className="w-full">{g.busy && action === 'host' ? 'Creating your room…' : 'Create a room →'}</Button>
           {!nameOk && <p className="mt-1 text-center text-xs font-bold text-ink/65">Enter your nickname above to get started.</p>}
         </section>
 
-        <aside className="flex min-w-0 flex-col gap-4">
+        <aside className={`min-w-0 flex-col gap-4 ${tab === 'join' ? 'flex' : 'hidden md:flex'}`}>
           <section className="chunk flex flex-col gap-3 p-3 sm:p-4" aria-labelledby="join-title">
             <header className="flex items-center gap-3"><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border-[3px] border-ink bg-bubblegum text-2xl" aria-hidden>🎟️</span><div><h2 id="join-title" className="font-display text-3xl">Join friends</h2><p className="text-sm font-bold text-ink/65">Already got an invite? You’re in the right place.</p></div></header>
             <form className="flex flex-col gap-3" onSubmit={e => { e.preventDefault(); join(); }}>
