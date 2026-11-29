@@ -538,7 +538,7 @@ test('Text-only Impostor shows written clues instead of pictures, and Home is ho
     assert.ok(homeHtml.includes('free daily AI limit'), 'home names the free daily limit');
     assert.ok(homeHtml.includes('5:45 AM'), 'home names the reset time');
     assert.ok(homeHtml.includes('words only'), 'home offers the no-pictures way to play');
-    assert.ok(homeHtml.includes('/mascot.png'), 'home shows the mascot');
+    assert.ok(homeHtml.includes('/cover.webp'), 'home shows the cover art');
     // The lobby offers the words-only toggle for The Impostor.
     const lobbyHtml = render('Lobby', api(f));
     assert.ok(lobbyHtml.includes('No pictures — words only'), 'lobby offers the text-only toggle');

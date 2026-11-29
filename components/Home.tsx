@@ -48,7 +48,7 @@ export default function Home({ g }: { g: GameApi }) {
       <header className="relative flex flex-col items-center gap-2 text-center">
         <span className="pointer-events-none absolute left-0 top-4 hidden -rotate-12 animate-floaty lg:block" aria-hidden><Avatar index={0} size={76} /></span>
         <span className="pointer-events-none absolute right-0 top-4 hidden rotate-12 animate-floaty lg:block" aria-hidden><Avatar index={2} size={76} /></span>
-        <img src="/mascot.png" alt="Prompt Party mascot — a blue character with a paintbrush" className="h-20 w-20 rounded-3xl border-[3px] border-ink object-cover shadow-chunk-sm [@media(max-height:800px)]:hidden" />
+        <img src="/cover.webp" alt="Prompt Party cover art — a blue paint-drop character painting a flying fish" className="w-full max-w-md rounded-3xl border-[3px] border-ink object-cover shadow-chunk-sm [@media(max-height:800px)]:hidden" />
         <p className="rounded-full border-[3px] border-ink bg-white px-4 py-1 text-xs font-extrabold uppercase tracking-widest shadow-chunk-sm">Your friends. Questionable art.</p>
         <h1 className="flex flex-wrap justify-center gap-x-5 font-display text-[clamp(2.2rem,8vh,5.25rem)] leading-[.95]" aria-label="Prompt Party" style={{ WebkitTextStroke: '7px #17141F', paintOrder: 'stroke fill', textShadow: '0 6px 0 #17141F' }}>
           <span className="-rotate-3 text-white">Prompt</span><span className="rotate-2 text-sun">Party</span>
