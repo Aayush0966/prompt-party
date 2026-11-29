@@ -17,7 +17,7 @@ export function Avatar({ index, size = 56, ring, className }: { index: number; s
         backgroundColor: a.color,
         fontSize: size * 0.55,
         lineHeight: 1,
-        boxShadow: ring ? '0 0 0 4px #fff, 0 0 0 7px #17141F' : undefined,
+        boxShadow: ring ? '0 0 0 4px rgb(var(--c-paper)), 0 0 0 7px rgb(var(--c-ink))' : undefined,
       }}
     >
       {a.emoji}
@@ -65,17 +65,18 @@ export function TimerRing({ deadline, duration, size = 88 }: { deadline: number;
     <div
       role="timer"
       aria-label={`${secs} seconds left`}
-      className={cx('relative shrink-0', low && 'animate-tick')}
-      style={{ width: size, height: size }}
+      // Phones get a ring 80% the size, which buys the screen below it room.
+      className={cx('relative h-[var(--ring)] w-[var(--ring)] shrink-0 max-sm:h-[calc(var(--ring)*0.8)] max-sm:w-[calc(var(--ring)*0.8)]', low && 'animate-tick')}
+      style={{ ['--ring' as string]: `${size}px` }}
     >
-      <svg width={size} height={size} className="-rotate-90">
-        <circle cx={size / 2} cy={size / 2} r={r} fill="#fff" stroke="#17141F" strokeWidth={14} />
+      <svg viewBox={`0 0 ${size} ${size}`} className="h-full w-full -rotate-90">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="rgb(var(--c-paper))" stroke="rgb(var(--c-ink))" strokeWidth={14} />
         <circle
           cx={size / 2}
           cy={size / 2}
           r={r}
           fill="none"
-          stroke={low ? '#FF4D4D' : '#31D6A0'}
+          stroke={low ? 'rgb(var(--c-tomato))' : 'rgb(var(--c-mint))'}
           strokeWidth={7}
           strokeDasharray={c}
           strokeDashoffset={c * (1 - frac)}
@@ -83,8 +84,7 @@ export function TimerRing({ deadline, duration, size = 88 }: { deadline: number;
         />
       </svg>
       <span
-        className="absolute inset-0 flex items-center justify-center font-display tabular-nums text-ink"
-        style={{ fontSize: size * 0.42 }}
+        className="absolute inset-0 flex items-center justify-center font-display text-[calc(var(--ring)*0.42)] tabular-nums text-ink max-sm:text-[calc(var(--ring)*0.336)]"
       >
         {secs}
       </span>
@@ -160,6 +160,19 @@ export function galleryColsClass(count: number): string {
 // height (minmax(0, 1fr)), so a gallery of 2 or 8 pictures always
 // fits its bounded area exactly — pictures shrink, nothing scrolls
 // and nothing is cropped off-screen.
+// Picture galleries: on phones a swipeable row of big pictures (a 2×2 or
+// 4×2 grid leaves each one thumbnail-sized next to the chat); from sm up
+// the fit-first grid below. Spread `galleryLayout(n)` on the container
+// and add GALLERY_CARD to each picture card.
+export const GALLERY_CARD = 'max-sm:w-[min(74vw,320px)] max-sm:shrink-0 max-sm:snap-center';
+export function galleryLayout(count: number) {
+  const { gridTemplateColumns, gridTemplateRows } = galleryGridStyle(count);
+  return {
+    className: 'no-scrollbar flex min-h-0 flex-1 snap-x snap-mandatory gap-3 overflow-x-auto sm:grid sm:snap-none sm:overflow-visible sm:[grid-template-columns:var(--gallery-cols)] sm:[grid-template-rows:var(--gallery-rows)]',
+    style: { ['--gallery-cols' as string]: gridTemplateColumns, ['--gallery-rows' as string]: gridTemplateRows },
+  };
+}
+
 export function galleryGridStyle(count: number): { gridTemplateColumns: string; gridTemplateRows: string } {
   const cols = count <= 2 ? Math.max(1, count) : count <= 4 ? 2 : count <= 6 ? 3 : 4;
   const rows = Math.max(1, Math.ceil(count / cols));

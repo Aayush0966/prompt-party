@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRoomDraft } from '@/lib/useRoomDraft';
 import type { GameApi } from '@/lib/useGame';
-import { Avatar, Button, MiniBoard, TimerRing, galleryGridStyle } from './ui';
+import { Avatar, Button, MiniBoard, TimerRing, galleryLayout, GALLERY_CARD } from './ui';
 
 // Sabotage Party, reworked: the round deals a theme, everyone prompts on
 // it, and the AI secretly picks ONE prompt at random, rewrites it in its
@@ -29,7 +29,7 @@ export default function Sabotage({ g }: { g: GameApi }) {
   // During the vote the pictures themselves are the vote buttons — there
   // is deliberately no second set of name buttons duplicating them.
   const gallery = (
-    <div className="grid min-h-0 flex-1 gap-3" style={galleryGridStyle(s.gallery.length)}>{s.gallery.map((id, i) => {
+    <div {...galleryLayout(s.gallery.length)}>{s.gallery.map((id, i) => {
       const ownerId = s.imageOwners[id];
       const owner = ownerId ? player(ownerId) : undefined;
       const isMine = ownerId === g.meId;
@@ -37,7 +37,7 @@ export default function Sabotage({ g }: { g: GameApi }) {
       const canVote = !!(voting && ownerId && !pick && !s.guessed.includes(g.meId));
       const cast = () => { if (canVote && ownerId) { setPick(ownerId); g.submitVote(ownerId); } };
       const sabotagedCard = !!r && ownerId === r.owner;
-      return <figure key={id} className={`chunk flex min-h-0 min-w-0 flex-col p-2 ${voted ? 'bg-sun' : ''} ${sabotagedCard ? 'bg-bubblegum' : ''} ${canVote ? 'cursor-pointer' : ''}`} role={canVote ? 'button' : undefined} tabIndex={canVote ? 0 : undefined} aria-label={owner ? `Picture ${i + 1} by ${owner.name}${voted ? ', your vote' : ''}` : `Picture ${i + 1}`} onClick={cast} onKeyDown={e => { if (canVote && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); cast(); } }}><span className="relative block min-h-0 flex-1">{g.images[id] ? <img src={g.images[id]} alt={`AI image, picture ${i + 1} of ${s.gallery.length}${owner ? ` by ${owner.name}` : ''}`} className="absolute inset-0 h-full w-full rounded-xl object-contain" /> : <div className="skeleton absolute inset-0 animate-shimmer rounded-xl" />}</span><figcaption className="shrink-0 pt-2 text-center font-extrabold">{owner ? owner.name : `Picture ${i + 1}`}{isMine ? ' (you)' : ''}{voted ? ' · your vote' : ''}{sabotagedCard ? ' · SABOTAGED' : ''}</figcaption></figure>;
+      return <figure key={id} className={`chunk relative flex min-h-0 min-w-0 flex-col p-1.5 ${GALLERY_CARD} ${voted ? 'bg-sun' : ''} ${sabotagedCard ? 'bg-bubblegum' : ''} ${canVote ? 'cursor-pointer' : ''}`} role={canVote ? 'button' : undefined} tabIndex={canVote ? 0 : undefined} aria-label={owner ? `Picture ${i + 1} by ${owner.name}${voted ? ', your vote' : ''}` : `Picture ${i + 1}`} onClick={cast} onKeyDown={e => { if (canVote && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); cast(); } }}><span className="relative block min-h-[72px] flex-1">{g.images[id] ? <img src={g.images[id]} alt={`AI image, picture ${i + 1} of ${s.gallery.length}${owner ? ` by ${owner.name}` : ''}`} className="absolute inset-0 h-full w-full rounded-xl object-contain" /> : <div className="skeleton absolute inset-0 animate-shimmer rounded-xl" />}</span><figcaption className="pointer-events-none absolute inset-x-2 bottom-2 mx-auto w-fit max-w-[calc(100%-1rem)] truncate rounded-full border-2 border-ink bg-white px-2.5 py-0.5 text-center text-sm font-extrabold shadow-chunk-sm">{owner ? owner.name : `Picture ${i + 1}`}{isMine ? ' (you)' : ''}{voted ? ' · your vote' : ''}{sabotagedCard ? ' · SABOTAGED' : ''}</figcaption></figure>;
     })}</div>
   );
 

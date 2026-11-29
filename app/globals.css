@@ -2,15 +2,48 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Theme tokens. Colours are space-separated RGB channels so Tailwind's
+   opacity modifiers (bg-ink/40) keep working. */
+:root {
+  --c-ink: 23 20 31;
+  --c-paper: 255 255 255;
+  --c-sky: 61 184 255;
+  --c-sun: 255 210 31;
+  --c-bubblegum: 255 95 162;
+  --c-mint: 49 214 160;
+  --c-tangerine: 255 138 61;
+  --c-grape: 185 155 255;
+  --c-tomato: 255 77 77;
+  --c-lime: 139 224 78;
+  --chunk-shadow: 0 6px 0 0 rgb(var(--c-ink));
+  --chunk-shadow-sm: 0 4px 0 0 rgb(var(--c-ink));
+  --chunk-shadow-lg: 0 10px 0 0 rgb(var(--c-ink));
+
+  --phase-home: rgb(var(--c-sky));
+  --phase-lobby: rgb(var(--c-sky));
+  --phase-write: rgb(var(--c-sun));
+  --phase-sabotage: rgb(var(--c-grape));
+  --phase-discuss: rgb(var(--c-mint));
+  --phase-vote: rgb(var(--c-mint));
+  --phase-generating: rgb(var(--c-bubblegum));
+  --phase-guess: rgb(var(--c-mint));
+  --phase-reveal: rgb(var(--c-tangerine));
+  --phase-scores: rgb(var(--c-grape));
+  --phase-final: rgb(var(--c-sun));
+  --phase-closed: rgb(var(--c-sky));
+  --pattern: radial-gradient(rgb(var(--c-ink) / 0.13) 2px, transparent 2.5px);
+  --pattern-size: 28px 28px;
+}
+
 html,
 body {
   height: 100%;
-  background: #3db8ff;
+  background: var(--phase-home);
 }
 
 body {
   font-family: var(--font-body), system-ui, sans-serif;
-  color: #17141f;
+  color: rgb(var(--c-ink));
   /* The whole game is one screen: it always fits the viewport height and
      never scrolls the page. Screens size themselves to 100dvh (see
      components/Game.tsx); longer content scrolls inside its own
@@ -22,13 +55,13 @@ body {
 }
 
 :focus-visible {
-  outline: 4px solid #17141f;
+  outline: 4px solid rgb(var(--c-ink));
   outline-offset: 3px;
   border-radius: 12px;
 }
 
 ::selection {
-  background: #ffd21f;
+  background: rgb(var(--c-sun));
 }
 
 @layer components {
@@ -46,12 +79,12 @@ body {
 
   .field {
     @apply w-full rounded-2xl border-[3px] border-ink bg-white px-4 py-3 text-lg font-bold text-ink placeholder:font-semibold placeholder:text-ink/40;
-    box-shadow: inset 0 4px 0 rgba(23, 20, 31, 0.1);
+    box-shadow: inset 0 4px 0 rgb(var(--c-ink) / 0.1);
   }
 
   .dots {
-    background-image: radial-gradient(rgba(23, 20, 31, 0.13) 2px, transparent 2.5px);
-    background-size: 28px 28px;
+    background-image: var(--pattern);
+    background-size: var(--pattern-size);
   }
 
   .no-scrollbar {
@@ -62,7 +95,7 @@ body {
   }
 
   .skeleton {
-    background: linear-gradient(100deg, #e9e4f5 30%, #ffffff 50%, #e9e4f5 70%);
+    background: linear-gradient(100deg, rgb(var(--c-ink) / 0.08) 30%, rgb(var(--c-paper)) 50%, rgb(var(--c-ink) / 0.08) 70%);
     background-size: 200% 100%;
   }
 }
