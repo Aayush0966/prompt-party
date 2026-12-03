@@ -1,16 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getSupabase, supabaseConfigured } from './supabase';
 import { clearRoomSession, readCheckpoint, readRoomSession, saveCheckpoint, saveRoomSession, type RoomSession } from './session';
 import { clearInviteUrl, inviteCodeFromSearch, savedNickname } from './navigation';
 import { HostEngine } from './engine';
-import { chunkString, shrinkImage } from './image';
+import { shrinkImage } from './image';
 import { randomCode, sleep, waitFor } from './util';
+import { readRoom, roomRequest, RoomRequestError, waitForReplay } from './room-client';
+import type { ActionRecord, Credentials, GuestAction, HostMessage, Snapshot } from './room-protocol';
 import type { GameMode, GameState, PrivateRound } from './types';
-
-
-const IMG_BUFFER_TTL_MS = 10000;
 
 export interface View {
   state: GameState;
@@ -62,527 +60,463 @@ export interface GameApi {
   clearError: () => void;
 }
 
-function getPlayerId() {
+const ACTIVE_MS = 2250;
+const LOBBY_MS = 4000;
+const DRAFT_MS = 5000;
+type Run = {
+  auth: Credentials;
+  host: boolean;
+  state: GameState | null;
+  cursor: number;
+  lastPoll: number;
+  timers: Map<string, ReturnType<typeof setTimeout>>;
+  read: AbortController | null;
+  stop: boolean;
+  ready: boolean;
+  error: string;
+  notesSeen: Set<string>;
+  queuedState: { state: GameState; deadline: number } | null;
+  queuedNotes: HostMessage[];
+  nextAck: number;
+  ackSent: number;
+  writing: boolean;
+  actions: Promise<unknown>;
+  fetched: Set<string>;
+  fetching: Set<string>;
+  uploads: Map<string, Promise<unknown>>;
+  draft: { action: PlayerAction; clock: NonNullable<ActionRecord['clock']> } | null;
+};
+
+function randomHex(bytes: number) {
+  return Array.from(crypto.getRandomValues(new Uint8Array(bytes)), x => x.toString(16).padStart(2,'0')).join('');
+}
+function localCredentials(code: string) {
   let id = sessionStorage.getItem('pp_id');
-  if (!id) {
-    id = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-3);
+  if (!id || !/^[a-zA-Z0-9_-]{5,64}$/.test(id)) {
+    id = 'pp_' + randomHex(16);
     sessionStorage.setItem('pp_id', id);
   }
-  return id;
+  let token = sessionStorage.getItem('pp_room_auth');
+  if (!token || !/^[a-f0-9]{64}$/.test(token)) {
+    token = randomHex(32);
+    sessionStorage.setItem('pp_room_auth',token);
+  }
+  return { code, id, token };
 }
 
-function subscribe(ch: any, onClosed?: () => void) {
-  return new Promise<void>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error('Could not reach the game server.')), 10000);
-    ch.subscribe((status: string) => {
-      if (status === 'SUBSCRIBED') {
-        clearTimeout(t);
-        resolve();
-      } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-        clearTimeout(t);
-        reject(new Error('Could not reach the game server.'));
-      } else if (status === 'CLOSED') {
-        // The socket dropped after subscribing: try to resubscribe instead
-        // of leaving the player on a frozen screen.
-        onClosed?.();
-      }
-    });
-  });
+function makeRun(auth: Credentials, host: boolean): Run {
+  return { auth,host,state:null,cursor:0,lastPoll:0,timers:new Map(),read:null,stop:false,ready:false,error:'',
+    notesSeen:new Set(),queuedState:null,queuedNotes:[],nextAck:0,ackSent:0,writing:false,actions:Promise.resolve(),
+    fetched:new Set(),fetching:new Set(),uploads:new Map(),draft:null };
+}
+function clearTimer(run: Run, key: string) {
+  const timer = run.timers.get(key);
+  if (timer !== undefined) clearTimeout(timer);
+  run.timers.delete(key);
+}
+function later(run: Run, key: string, delay: number, task: () => void) {
+  clearTimer(run,key);
+  if (!run.stop) run.timers.set(key,setTimeout(() => {
+    run.timers.delete(key);
+    if (!run.stop) task();
+  },delay));
+}
+const visible = () => typeof document === 'undefined' || !document.hidden;
+const clockOf = (s: GameState) => ({ gameId:s.gameId, round:s.round, phase:s.phase, current:s.current });
+const forPhase = (clock: ActionRecord['clock'], s: GameState) => !clock ||
+  (clock.gameId === s.gameId && clock.round === s.round && clock.phase === s.phase && clock.current === s.current);
+type PlayerAction = Omit<GuestAction,'id'>;
+const errorText = (e: unknown, fallback: string) => e instanceof Error ? e.message : fallback;
+
+function actorAction(eng: HostEngine, m: GuestAction) {
+  const { id } = m;
+  switch (m.t) {
+    case 'hello': eng.hello(id,m.name || 'Player'); break;
+    case 'prompt': eng.prompt(id,m.text || ''); break;
+    case 'draft': eng.draft(id,m.text || '',m.round); break;
+    case 'sketch': eng.sketch(id,m.image || ''); break;
+    case 'chat': eng.chat(id,m.text || ''); break;
+    case 'vote': eng.vote(id,m.target || ''); break;
+    case 'guess': eng.guess(id,m.imgId || '',m.target || '',m.at); break;
+    case 'guess-text': eng.guessText(id,m.text || '',m.at); break;
+    case 'pick': eng.pick(id,m.term || ''); break;
+    case 'leave': eng.leave(id); break;
+  }
 }
 
 export function useGame(): GameApi {
-  const [inviteCode, setInviteCode] = useState<string | null>(null);
-  const [privateRound, setPrivateRound] = useState<PrivateRound | null>(null);
-  const [closeGuess, setCloseGuess] = useState<GameApi['closeGuess']>(null);
-  const [view, setView] = useState<View | null>(null);
-  const [images, setImages] = useState<Record<string, string>>({});
-  const [mine, setMine] = useState<string[]>([]);
-  const [meId, setMeId] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [closed, setClosed] = useState(false);
-  const [restoring, setRestoring] = useState(true);
-  const [reconnecting, setReconnecting] = useState(false);
-  const [pendingVote, setPendingVote] = useState<{ round: number; target: string } | null>(null);
-  const recoveryStarted = useRef(false);
-  const disconnectTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
-  const resubscribeAttempts = useRef(0);
-  const sendQueue = useRef<Promise<void>>(Promise.resolve());
+  const [inviteCode,setInviteCode] = useState<string|null>(null);
+  const [privateRound,setPrivateRound] = useState<PrivateRound|null>(null);
+  const [closeGuess,setCloseGuess] = useState<GameApi['closeGuess']>(null);
+  const [view,setView] = useState<View|null>(null);
+  const [images,setImages] = useState<Record<string,string>>({});
+  const [mine,setMine] = useState<string[]>([]);
+  const [meId,setMeId] = useState('');
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState('');
+  const [closed,setClosed] = useState(false);
+  const [restoring,setRestoring] = useState(true);
+  const [reconnecting,setReconnecting] = useState(false);
+  const [configured,setConfigured] = useState(true);
+  const roomRef = useRef<Run|null>(null);
+  const engineRef = useRef<HostEngine|null>(null);
+  const started = useRef(false);
+  const taskRef = useRef<(r: Run, now?: boolean) => void>(() => {});
 
-  const idRef = useRef('');
-  const hostIdRef = useRef('');
-  const chRef = useRef<any>(null);
-  const engineRef = useRef<HostEngine | null>(null);
-  const lastPhaseRef = useRef('');
-  const bufs = useRef<Record<string, { n: number; parts: string[]; got: number }>>({});
-  const sketchBufs = useRef<Record<string, { n: number; parts: string[]; got: number }>>({});
-  const gotState = useRef(false);
-  const rejected = useRef(false);
-
-  const applyState = useCallback((s: GameState) => {
-    setView((prev) => {
-      // Strictly newer revisions only: an equal-rev replay used to replace
-      // the view and extend the deadline.
-      if (prev && prev.state.code === s.code && prev.state.rev >= s.rev) return prev;
-      lastPhaseRef.current = s.phase;
-      return { state: s, deadline: Date.now() + s.endsIn };
-    });
-  }, []);
-
-  const addMine = useCallback((id: string) => setMine((p) => (p.includes(id) ? p : [...p, id])), []);
-
-  // Serialise all image sends through one queue so concurrent send loops
-  // (generate + resend on join) cannot exceed the Realtime events/s cap.
-  const enqueueSend = useCallback((fn: () => Promise<void>) => {
-    sendQueue.current = sendQueue.current.then(fn, fn);
-    return sendQueue.current;
-  }, []);
-
-  const handleImg = useCallback((m: any) => {
-    // Validate chunk fields: a malformed {t:'img', n:1000000} used to create
-    // a never-completing buffer, and a resend with a different n never
-    // completed because b.n was never updated.
-    if (typeof m.id !== 'string' || !Number.isInteger(m.n) || m.n < 1 || !Number.isInteger(m.i) || m.i < 0 || m.i >= m.n || typeof m.data !== 'string') return;
-    let b = bufs.current[m.id];
-    if (!b || b.n !== m.n) {
-      b = bufs.current[m.id] = { n: m.n, parts: [], got: 0 };
-      // A partial image is discarded after 10 s and re-requested instead of
-      // sitting in memory forever with the picture never appearing.
-      setTimeout(() => {
-        if (bufs.current[m.id] && bufs.current[m.id].got < bufs.current[m.id].n) {
-          delete bufs.current[m.id];
-          chRef.current?.send({ type: 'broadcast', event: 'msg', payload: { t: 'img-request', id: idRef.current, imgId: m.id } });
-        }
-      }, IMG_BUFFER_TTL_MS);
+  const stop = useCallback((run: Run|null) => {
+    if (run) {
+      run.stop = true;
+      run.read?.abort();
+      for (const timer of run.timers.values()) clearTimeout(timer);
+      run.timers.clear();
     }
-    if (b.parts[m.i] === undefined) {
-      b.parts[m.i] = m.data;
-      b.got++;
-    }
-    if (b.got === b.n) {
-      const full = b.parts.join('');
-      delete bufs.current[m.id];
-      setImages((prev) => ({ ...prev, [m.id]: full }));
-    }
-  }, []);
+  },[]);
 
-  const dispatchToHost = useCallback((eng: HostEngine, m: any, senderPresent?: (id: string) => boolean) => {
-    // Host-side mitigation for forged messages (B1): game inputs are only
-    // accepted from a sender whose presence key is in the room. 'hello' is
-    // exempt — presence tracking follows the hello for a brand-new joiner.
-    // This stops guests impersonating each other; it cannot stop a
-    // determined player with dev tools, which only a server-side engine could.
-    if (m.t !== 'hello' && m.t !== 'state-request' && typeof m.id === 'string' && senderPresent && !senderPresent(m.id) && m.id !== idRef.current) return;
-    if (m.t === 'hello') eng.hello(m.id, m.name);
-    else if (m.t === 'private-request') eng.requestPrivate(m.id, m.round);
-    else if (m.t === 'state-request') eng.snapshot && chRef.current?.send({ type: 'broadcast', event: 'msg', payload: { t: 'state', state: eng.snapshot() } });
-    else if (m.t === 'img-request') eng.requestImage(m.id, typeof m.imgId === 'string' ? m.imgId : m.id);
-    else if (m.t === 'prompt') eng.prompt(m.id, m.text);
-    else if (m.t === 'draft') eng.draft(m.id, m.text, m.round);
-    else if (m.t === 'sketch') eng.sketch(m.id, m.image);
-    else if (m.t === 'sketch-chunk') {
-      if (typeof m.sketchId !== 'string' || !Number.isInteger(m.n) || m.n < 1 || !Number.isInteger(m.i) || m.i < 0 || m.i >= m.n || typeof m.data !== 'string') return;
-      const b = (sketchBufs.current[m.sketchId] = sketchBufs.current[m.sketchId] || { n: m.n, parts: [], got: 0 });
-      if (b.n !== m.n) { b.n = m.n; b.parts = []; b.got = 0; }
-      if (b.parts[m.i] === undefined) { b.parts[m.i] = m.data; b.got++; }
-      if (b.got === b.n) {
-        const full = b.parts.join('');
-        delete sketchBufs.current[m.sketchId];
-        eng.sketch(m.id, full);
-      }
-    }
-    else if (m.t === 'chat') eng.chat(m.id, m.text);
-    else if (m.t === 'vote') eng.vote(m.id, m.target);
-    else if (m.t === 'guess') eng.guess(m.id, m.imgId, m.target, m.at);
-    else if (m.t === 'guess-text') eng.guessText(m.id, m.text, m.at);
-    else if (m.t === 'pick') eng.pick(m.id, m.term);
-    else if (m.t === 'leave') eng.leave(m.id);
-  }, []);
-
-  const teardown = useCallback(async () => {
-    const ch = chRef.current;
-    Object.values(disconnectTimers.current).forEach(clearTimeout);
-    disconnectTimers.current = {};
-    chRef.current = null;
+  const teardown = useCallback(() => {
+    stop(roomRef.current);
+    roomRef.current = null;
     engineRef.current?.destroy();
     engineRef.current = null;
-    lastPhaseRef.current = '';
-    gotState.current = false;
-    hostIdRef.current = '';
-    bufs.current = {};
-    setView(null);
-    setPrivateRound(null);
-    setPendingVote(null);
-    setImages({});
-    setMine([]);
-    setClosed(false);
-    setReconnecting(false);
-    if (ch) {
-      try {
-        await ch.unsubscribe();
-        getSupabase()?.removeChannel(ch);
-      } catch {
-        // already closed
-      }
+    setView(null); setPrivateRound(null); setCloseGuess(null);
+    setImages({}); setMine([]); setClosed(false); setReconnecting(false);
+  },[stop]);
+
+  const applyState = useCallback((run: Run, state: GameState, deadline: number) => {
+    if (run.stop || (run.state && state.rev <= run.state.rev)) return;
+    const changedGame = run.state?.gameId !== state.gameId;
+    const changedRound = changedGame || run.state?.round !== state.round;
+    if (changedRound) {
+      setPrivateRound(null); setCloseGuess(null); setMine([]);
+      run.notesSeen.clear();
+      run.draft = null;
+      clearTimer(run,'draft');
     }
-  }, []);
+    if (changedGame) { setImages({}); run.fetched.clear(); run.fetching.clear(); }
+    run.state = state;
+    setView({ state, deadline: deadline || Date.now() });
+  },[]);
 
-  // Assigned after createRoom/joinRoom exist: reconnects the current session
-  // when the realtime socket closes mid-game.
-  const onClosedRef = useRef<() => void>(() => {});
+  const applyNote = useCallback((run: Run, note: HostMessage) => {
+    if (run.stop || note.to !== run.auth.id) return;
+    if (note.t === 'private') setPrivateRound(note.data);
+    if (note.t === 'mine') setMine(old => old.includes(note.id) ? old : [...old,note.id]);
+    if (note.t === 'close') setCloseGuess({ text:note.text,round:note.round,current:note.current,key:Date.now() });
+    if (note.t === 'reject') run.error = note.reason || 'Could not join this room.';
+  },[]);
 
-  const openChannel = useCallback(
-    (code: string, id: string) => {
-      const sb = getSupabase()!;
-      const flags = { synced: false };
-      const ch = sb.channel(`pp-${code}`, {
-        config: { broadcast: { self: false, ack: true }, presence: { key: id } },
-      });
-      const senderPresent = (pid: string) => {
-        try { return Object.keys(ch.presenceState() || {}).includes(pid); } catch { return false; }
-      };
+  const fetchImages = useCallback(async (run: Run, all: string[]) => {
+    if (run.stop || !visible() || run.host) return;
+    const ids = [...new Set(all)].filter(id => !!id && !run.fetched.has(id) && !run.fetching.has(id)).slice(0,8);
+    if (!ids.length) return;
+    ids.forEach(id => run.fetching.add(id));
+    try {
+      const { images:data } = await roomRequest<{images:Record<string,string>}>(run.auth,undefined,`&images=${encodeURIComponent(ids.join(','))}`);
+      if (run.stop || !Object.keys(data).length) return;
+      Object.keys(data).forEach(id => run.fetched.add(id));
+      setImages(old => ({ ...old,...data }));
+    } catch { /* Try again on the next state poll if an image isn't here yet. */ }
+    finally { ids.forEach(id => run.fetching.delete(id)); }
+  },[]);
 
-      ch.on('broadcast', { event: 'msg' }, ({ payload }: any) => {
-        const m = payload;
-        if (!m) return;
-        const eng = engineRef.current;
-        if (eng) {
-          dispatchToHost(eng, m, senderPresent);
-          return;
-        }
-        if (m.t === 'state') {
-          // Only accept state from the known host: a forged {t:'state'}
-          // from any other client used to hijack every client's view.
-          if (hostIdRef.current && m.state.hostId !== hostIdRef.current) return;
-          if (m.state.players.some((p: any) => p.id === idRef.current)) {
-            setClosed(false);
-            setReconnecting(false);
-            gotState.current = true;
-            hostIdRef.current = m.state.hostId;
-            applyState(m.state);
-          }
-        } else if (m.t === 'closed' && m.hostId === hostIdRef.current) {
-          setReconnecting(false);
-          setClosed(true);
-          clearRoomSession();
-        } else if (m.t === 'private' && m.to === idRef.current) setPrivateRound(m.data);
-        else if (m.t === 'close' && m.to === idRef.current) setCloseGuess({ text: m.text, round: m.round, current: m.current, key: Date.now() });
-        else if (m.t === 'img') {
-          if (!m.to || m.to === idRef.current) handleImg(m);
-        }
-        else if (m.t === 'mine') {
-          if (m.to === idRef.current) addMine(m.id);
-        } else if (m.t === 'reject' && m.to === idRef.current) {
-          rejected.current = true;
-          setError(m.reason || 'Could not join this room.');
-          teardown();
-        }
-      });
-      ch.on('presence', { event: 'sync' }, () => {
-        flags.synced = true;
-      });
-      ch.on('presence', { event: 'join' }, ({ key }: any) => {
-        clearTimeout(disconnectTimers.current[key]);
-        delete disconnectTimers.current[key];
-        if (!engineRef.current && key === hostIdRef.current) {
-          setClosed(false);
-          setReconnecting(false);
-          ch.send({ type: 'broadcast', event: 'msg', payload: { t: 'hello', id: idRef.current, name: readRoomSession()?.name || 'Player' } });
-        }
-        if (engineRef.current && key !== idRef.current) engineRef.current.online(key);
-      });
-      ch.on('presence', { event: 'leave' }, ({ key }: any) => {
-        if (key === idRef.current) return;
-        clearTimeout(disconnectTimers.current[key]);
-        if (!engineRef.current && key === hostIdRef.current) setReconnecting(true);
-        // Refresh briefly removes presence. Explicit Leave still acts immediately.
-        disconnectTimers.current[key] = setTimeout(() => {
-          delete disconnectTimers.current[key];
-          if (engineRef.current) engineRef.current.leave(key);
-          else if (key === hostIdRef.current) { setReconnecting(false); setClosed(true); }
-        }, 20000);
-      });
-      return { ch, flags };
-    },
-    [addMine, applyState, dispatchToHost, handleImg, teardown],
-  );
-
-  const hostPresent = (ch: any) =>
-    (Object.values(ch.presenceState()) as any[][]).flat().some((p: any) => p && p.host);
-
-  const createRoom = useCallback(
-    async (name: string, mode: GameMode = 'copy', textOnly = false, recovery?: { room: RoomSession; checkpoint: string }) => {
-      setError('');
-      if (!getSupabase()) {
-        setError('This party is offline right now — try again in a bit.');
-        return;
-      }
-      setBusy(true);
-      const id = getPlayerId();
-      idRef.current = id;
-      setMeId(id);
+  const queuePublish = useCallback((run: Run) => {
+    if (run.stop || run.writing || run.timers.has('write')) return;
+    const flush = async () => {
+      if (run.stop || run.writing || (!run.queuedState && !run.queuedNotes.length && run.nextAck <= run.ackSent)) return;
+      run.writing = true;
+      const state = run.queuedState;
+      const notes = run.queuedNotes.splice(0);
+      const ack = run.nextAck;
+      run.queuedState = null;
       try {
-        const sb = getSupabase()!;
-        for (let attempt = 0; attempt < (recovery ? 1 : 6); attempt++) {
-          const code = recovery?.room.code || randomCode();
-          const { ch, flags } = openChannel(code, id);
-          await subscribe(ch, () => onClosedRef.current());
-          if (!(await waitFor(() => flags.synced, 1500))) throw new Error('Could not reach the game server.');
-          if (hostPresent(ch) && !recovery) {
-            await sb.removeChannel(ch);
-            continue;
-          }
-          chRef.current = ch;
-          hostIdRef.current = id;
-
-          const send = (payload: any) => {
-            ch.send({ type: 'broadcast', event: 'msg', payload });
-            if (payload.t === 'private' && payload.to === id) setPrivateRound(payload.data);
-            if (payload.t === 'close' && payload.to === id) setCloseGuess({ text: payload.text, round: payload.round, current: payload.current, key: Date.now() });
-            if (payload.t === 'mine' && payload.to === id) addMine(payload.id);
-          };
-          engineRef.current = new HostEngine({
-            code,
-            mode,
-            hostId: id,
-            hostName: name,
-            onCheckpoint: saveCheckpoint,
-            send,
-            onState: (s) => {
-              applyState(s);
-              // Lobby and between-rounds are the moments to top up the
-              // AI-invented word queues for the coming rounds.
-              if (s.phase === 'lobby' || s.phase === 'scores' || s.phase === 'final') engineRef.current?.refillWords();
-              ch.send({ type: 'broadcast', event: 'msg', payload: { t: 'state', state: s } });
-            },
-            onImage: (imgId, data) => setImages((prev) => ({ ...prev, [imgId]: data })),
-            sendImage: async (imgId, data, to) => {
-              // One queue for all image sends, paced at ~60 ms per chunk:
-              // 25 ms pacing plus concurrent send loops used to exceed the
-              // 40 events/s Realtime cap and get broadcasts throttled.
-              await enqueueSend(async () => {
-                const parts = chunkString(data);
-                for (let i = 0; i < parts.length; i++) {
-                  const payload = to
-                    ? { t: 'img', id: imgId, i, n: parts.length, data: parts[i], to }
-                    : { t: 'img', id: imgId, i, n: parts.length, data: parts[i] };
-                  let r = await ch.send({ type: 'broadcast', event: 'msg', payload });
-                  if (r !== 'ok') {
-                    await sleep(150);
-                    r = await ch.send({ type: 'broadcast', event: 'msg', payload });
-                  }
-                  await sleep(60);
-                }
-              });
-            },
-          }, recovery?.checkpoint);
-          // Text-only Impostor picked on the home screen: the lobby is
-          // already open and the mode is Impostor, so the pick applies.
-          // (Recovery restores textOnly from the checkpoint instead.)
-          if (textOnly) engineRef.current.setTextOnly(true);
-          engineRef.current.refillWords();
-          saveRoomSession({ code, name, role: 'host', mode });
-          await ch.track({ id, name, host: true });
-          if (recovery) engineRef.current.resume();
-          setBusy(false);
+        await roomRequest(run.auth,{op:'publish',...state,notes,ack});
+        run.ackSent = Math.max(run.ackSent,ack);
+        if (!run.stop) setReconnecting(false);
+      } catch (e) {
+        if (run.stop) return;
+        if (e instanceof RoomRequestError && [403,404,409].includes(e.status)) {
+          clearRoomSession(); stop(run); engineRef.current?.destroy(); setClosed(true); setReconnecting(false);
           return;
         }
-        throw new Error('Could not find a free room code. Try again.');
-      } catch (e: any) {
-        await teardown();
-        setError(e?.message || 'Could not connect.');
-        setBusy(false);
-      }
-    },
-    [addMine, applyState, enqueueSend, openChannel, teardown],
-  );
-
-  const joinRoom = useCallback(
-    async (rawCode: string, name: string) => {
-      setError('');
-      const code = rawCode.toUpperCase().trim();
-      if (!/^[A-Z]{4}$/.test(code)) {
-        setError('Room codes have 4 letters.');
-        return;
-      }
-      const sb = getSupabase();
-      if (!sb) {
-        setError('This party is offline right now — try again in a bit.');
-        return;
-      }
-      setBusy(true);
-      const id = getPlayerId();
-      idRef.current = id;
-      setMeId(id);
-      gotState.current = false;
-      rejected.current = false;
-      try {
-        const { ch, flags } = openChannel(code, id);
-        chRef.current = ch;
-        await subscribe(ch, () => onClosedRef.current());
-        if (!(await waitFor(() => flags.synced, 3000))) throw new Error('Could not reach the game server.');
-        await waitFor(() => hostPresent(ch), 15000);
-        if (!hostPresent(ch)) throw new Error(`No room "${code}" found. Check the code and try again.`);
-        await ch.track({ id, name, host: false });
-        // Retry the hello until the host answers: a single un-acked hello
-        // used to fail the join even though the player was already in the room.
-        for (let attempt = 0; attempt < 3 && !gotState.current && !rejected.current; attempt++) {
-          await ch.send({ type: 'broadcast', event: 'msg', payload: { t: 'hello', id, name } });
-          await waitFor(() => gotState.current || rejected.current, 5000);
+        run.queuedState ||= state;
+        run.queuedNotes.unshift(...notes);
+        setReconnecting(true);
+        later(run,'write',2500,() => { void flush(); });
+      } finally {
+        run.writing = false;
+        if (!run.timers.has('write') && !run.stop && (run.queuedState || run.queuedNotes.length || run.nextAck > run.ackSent)) {
+          later(run,'write',70,() => { void flush(); });
         }
-        if (rejected.current) {
-          setBusy(false);
-          return;
-        }
-        if (!gotState.current) throw new Error('The host did not answer. Try again.');
-        // Save the session only now that the join succeeded: a failed join
-        // used to overwrite a good session and auto-rejoin the dead room.
-        saveRoomSession({ code, name, role: 'player', mode: 'copy' });
-        setBusy(false);
-      } catch (e: any) {
-        clearRoomSession();
-        await teardown();
-        setError(e?.message || 'Could not join.');
-        setBusy(false);
       }
-    },
-    [openChannel, teardown],
-  );
+    };
+    later(run,'write',70,() => { void flush(); });
+  },[stop]);
 
-  const sendToHost = useCallback(
-    (m: any) => {
+  const accept = useCallback((run: Run, snap: Snapshot) => {
+    if (run.stop) return;
+    if (!run.host) {
+      if (snap.state?.players.some(player => player.id === run.auth.id)) {
+        run.ready = true;
+        applyState(run,snap.state,snap.deadline);
+      }
+      for (const note of snap.notes) {
+        const key = JSON.stringify(note);
+        if (run.notesSeen.has(key)) continue;
+        run.notesSeen.add(key);
+        applyNote(run,note);
+      }
+      const state = run.state;
+      if (state) void fetchImages(run,[state.targetImage,...state.gallery.slice(0,state.targetImage ? 7 : 8)]);
+    } else {
       const eng = engineRef.current;
-      if (eng) dispatchToHost(eng, m);
-      else chRef.current?.send({ type: 'broadcast', event: 'msg', payload: m });
-    },
-    [dispatchToHost],
-  );
-
-  const submitPrompt = useCallback((text: string) => sendToHost({ t: 'prompt', id: idRef.current, text }), [sendToHost]);
-  const sendDraft = useCallback(
-    (text: string) => {
-      if (view?.state.round) sendToHost({ t: 'draft', id: idRef.current, text, round: view.state.round });
-    },
-    [sendToHost, view?.state.round],
-  );
-  const submitGuess = useCallback(
-    (imgId: string, target: string) => {
-      // Client-side tap time: the host scores the speed bonus from when the
-      // player tapped, not when the message arrived over the network.
-      const at = view ? Math.max(0, Math.min(view.state.duration, view.state.duration - (view.deadline - Date.now()))) : undefined;
-      sendToHost({ t: 'guess', id: idRef.current, imgId, target, at });
-    },
-    [sendToHost, view],
-  );
-  const submitTextGuess = useCallback(
-    (text: string) => {
-      // Same client-side timing as submitGuess: the speed bonus is
-      // scored from when the player submitted, not message arrival.
-      const at = view ? Math.max(0, Math.min(view.state.duration, view.state.duration - (view.deadline - Date.now()))) : undefined;
-      setCloseGuess(null);
-      sendToHost({ t: 'guess-text', id: idRef.current, text, at });
-    },
-    [sendToHost, view],
-  );
-  const pickGuestTerm = useCallback((term: string) => { sendToHost({ t: 'pick', id: idRef.current, term }); }, [sendToHost]);
-  const startGame = useCallback(() => engineRef.current?.start(), []);
-  const skip = useCallback(() => engineRef.current?.skip(), []);
-  const retryGeneration = useCallback(() => engineRef.current?.retryGeneration(), []);
-  const playAgain = useCallback(() => {
-    // Clear saved drafts: draft keys are per game, and a stale draft from
-    // game 1 used to restore into game 2 (e.g. locking a player out of
-    // voting in Impostor round 1).
-    try {
-      for (const key of Object.keys(sessionStorage)) if (key.startsWith('pp_draft_')) sessionStorage.removeItem(key);
-    } catch { /* Drafts are a convenience, not a requirement. */ }
-    engineRef.current?.reset();
-  }, []);
-
-  const leave = useCallback(async () => {
-    const ch = chRef.current;
-    const wasHost = !!engineRef.current;
-    // Stop timers and generation before removing the checkpoint so no late work
-    // can save this room again after an intentional exit.
-    engineRef.current?.destroy();
-    clearRoomSession();
-    clearInviteUrl();
-    setInviteCode(null);
-    setError('');
-    setBusy(true);
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    try {
-      if (ch) await Promise.race([
-        ch.send({ type: 'broadcast', event: 'msg', payload: wasHost ? { t: 'closed', hostId: idRef.current } : { t: 'leave', id: idRef.current } }),
-        new Promise(resolve => { timeout = setTimeout(resolve, 1200); }),
-      ]);
-    } catch {
-      // Leaving must still work when the realtime connection has failed.
-    } finally {
-      if (timeout) clearTimeout(timeout);
-      await teardown();
-      setRestoring(false);
-      setBusy(false);
+      if (eng) {
+        for (const record of snap.actions || []) {
+          if (record.n <= run.cursor) continue;
+          run.cursor = record.n;
+          if (forPhase(record.clock,eng.snapshot())) actorAction(eng,{ ...record.action, round:record.clock?.round });
+        }
+        if (run.cursor > run.nextAck) {
+          run.nextAck = run.cursor;
+          queuePublish(run);
+        }
+      }
     }
-  }, [teardown]);
+  },[applyNote,applyState,fetchImages,queuePublish]);
 
-  const phase = view?.state.phase;
-  const round = view?.state.round;
-  const mode = view?.state.mode;
-  const voteAccepted = !!view?.state.guessed.includes(meId);
-  // Retry pollers are capped: the old ones retried forever with no max
-  // attempts, backoff, or channel-health check.
-  const voteAttempts = useRef(0);
-  const detailsAttempts = useRef(0);
-  // Votes retry: a single dropped vote used to be lost
-  // forever while the button stayed permanently locked.
-  useEffect(() => {
-    if (!pendingVote) return;
-    if (phase !== 'vote' || pendingVote.round !== round || voteAccepted) {
-      setPendingVote(null);
+  const schedule = useCallback((run: Run, immediate = false) => {
+    if (run.stop || !visible() || run.read) return;
+    if (run.state?.phase === 'final') {
+      clearTimer(run,'poll');
+      if (run.host) return;
+      // A guest waiting for Play again needs a wake-up, not a room poll.
+      if (run.timers.has('wake')) return;
+      const rev = run.state.rev;
+      const wake = async () => {
+        if (run.stop || run.read || !visible() || run.state?.phase !== 'final') return;
+        const ctl = new AbortController();
+        run.read = ctl;
+        let notified = false;
+        try { notified = await waitForReplay(run.auth,rev,ctl.signal); }
+        catch (e) {
+          if (e instanceof RoomRequestError && [403,404].includes(e.status) && !run.stop && !ctl.signal.aborted) {
+            stop(run); clearRoomSession(); setReconnecting(false); setClosed(true);
+          }
+        }
+        if (run.read === ctl) run.read = null;
+        if (run.stop || ctl.signal.aborted || !visible()) return;
+        if (notified) {
+          const poll = async () => {
+            if (run.stop || !visible() || run.read) return;
+            const controller = new AbortController();
+            run.read = controller;
+            run.lastPoll = Date.now();
+            try {
+              accept(run,await readRoom(run.auth,run.cursor,controller.signal));
+              if (!run.stop) setReconnecting(false);
+            } catch (e) {
+              if (e instanceof RoomRequestError && [403,404].includes(e.status) && !run.stop && !controller.signal.aborted) {
+                stop(run); clearRoomSession(); setReconnecting(false); setClosed(true);
+              }
+            } finally {
+              if (run.read === controller) run.read = null;
+              taskRef.current(run);
+            }
+          };
+          later(run,'poll',Math.max(0,ACTIVE_MS-(Date.now()-run.lastPoll)),() => { void poll(); });
+        } else later(run,'wake',12000,() => { void wake(); });
+      };
+      later(run,'wake',0,() => { void wake(); });
       return;
     }
-    voteAttempts.current = 0;
-    const deliver = () => {
-      if (voteAttempts.current++ >= 15) { setPendingVote(null); return; }
-      sendToHost({ t: 'vote', id: idRef.current, target: pendingVote.target });
-    };
-    deliver();
-    const retry = setInterval(deliver, 1000);
-    return () => clearInterval(retry);
-  }, [pendingVote, phase, round, voteAccepted, sendToHost]);
-  const requestRoundDetails = useCallback(() => {
-    if (round) sendToHost({ t: 'private-request', id: idRef.current, round });
-  }, [round, sendToHost]);
+    clearTimer(run,'wake');
+    const interval = run.state?.phase === 'lobby' ? LOBBY_MS : ACTIVE_MS;
+    const delay = Math.max(0,(immediate ? ACTIVE_MS : interval) - (Date.now()-run.lastPoll));
+    later(run,'poll',delay,() => {
+      if (run.stop || !visible() || run.read || run.state?.phase === 'final') return;
+      const ctl = new AbortController();
+      run.read = ctl;
+      run.lastPoll = Date.now();
+      void readRoom(run.auth,run.cursor,ctl.signal).then(snap => {
+        if (ctl.signal.aborted || run.stop) return;
+        accept(run,snap);
+        setReconnecting(false);
+      }).catch(e => {
+        if (ctl.signal.aborted || run.stop) return;
+        if (e instanceof RoomRequestError && [403,404].includes(e.status)) {
+          run.error = e.message;
+          stop(run); clearRoomSession(); engineRef.current?.destroy(); setReconnecting(false);
+          if (run.ready || run.host) setClosed(true);
+        } else {
+          if (run.ready || run.host) setReconnecting(true);
+          // Retry slowly if the endpoint or shared Redis quota is down.
+          run.lastPoll = Date.now() + 5000;
+        }
+      }).finally(() => {
+        if (run.read === ctl) run.read = null;
+        if (!ctl.signal.aborted) taskRef.current(run);
+      });
+    });
+  },[accept,stop]);
+  taskRef.current = schedule;
 
-  const requestImage = useCallback(
-    (imgId: string) => {
-      sendToHost({ t: 'img-request', id: idRef.current, imgId });
-    },
-    [sendToHost],
-  );
+  const createRoom = useCallback(async (name: string, mode: GameMode = 'copy', textOnly = false, recovery?: { room: RoomSession; checkpoint: string }) => {
+    setError(''); setBusy(true);
+    try {
+      for (let attempt=0; attempt<(recovery ? 1 : 6); attempt++) {
+        const auth = localCredentials(recovery?.room.code || randomCode());
+        let checkpoint = recovery?.checkpoint;
+        let remote: Snapshot|undefined;
+        if (recovery) {
+          remote = await roomRequest<Snapshot>(auth,undefined);
+          if (remote.state && remote.state.hostId !== auth.id) throw new Error('The saved room could not be recovered.');
+          if (remote.state && checkpoint) {
+            const saved = JSON.parse(checkpoint);
+            if (saved?.data) saved.data.rev = Math.max(saved.data.rev || 0,remote.state.rev);
+            checkpoint = JSON.stringify(saved);
+          }
+        } else {
+          try { await roomRequest(auth,{ op:'create',name }); }
+          catch (e) {
+            if (e instanceof RoomRequestError && e.status === 409) continue;
+            throw e;
+          }
+        }
+        teardown();
+        const run = makeRun(auth,true);
+        roomRef.current = run;
+        setMeId(auth.id);
+        run.ready = true;
+        engineRef.current = new HostEngine({
+          code:auth.code,mode,hostId:auth.id,hostName:name,textOnly,
+          onCheckpoint:saveCheckpoint,
+          send: (note: HostMessage) => {
+            if (note.to === auth.id) applyNote(run,note);
+            run.queuedNotes.push(note);
+            queuePublish(run);
+          },
+          onState: s => {
+            const deadline = s.duration > 0 ? Date.now()+s.endsIn : 0;
+            applyState(run,s,deadline);
+            // The engine deals secrets before it emits the new round.
+            const own = run.queuedNotes.findLast(note => note.t === 'private' && note.to === auth.id && note.data.round === s.round);
+            if (own) applyNote(run,own);
+            run.queuedState = { state:s,deadline };
+            queuePublish(run);
+            if (s.phase === 'lobby' || s.phase === 'scores' || s.phase === 'final') engineRef.current?.refillWords();
+            taskRef.current(run);
+          },
+          onImage: (id,data) => { if (!run.stop) setImages(old => ({...old,[id]:data})); },
+          sendImage: async (imgId,data) => {
+            if (run.stop) return;
+            let pending = run.uploads.get(imgId);
+            if (!pending) {
+              pending = roomRequest(auth,{op:'image',imgId,data}).catch(e => { run.uploads.delete(imgId); throw e; });
+              run.uploads.set(imgId,pending);
+            }
+            await pending;
+          },
+        },checkpoint);
+        saveRoomSession({code:auth.code,name,role:'host',mode});
+        if (recovery) engineRef.current.resume();
+        if (remote) accept(run,remote);
+        if (!recovery) {
+          // Publish the first snapshot before declaring the room ready. An
+          // immediate invite must not race the initial lobby write.
+          clearTimer(run,'write');
+          const initial = run.queuedState;
+          run.queuedState = null;
+          await roomRequest(auth,{op:'publish',...initial});
+        }
+        engineRef.current.refillWords();
+        taskRef.current(run);
+        return;
+      }
+      throw new Error('Could not find a free room code. Try again.');
+    } catch (e) { teardown(); setError(errorText(e,'Could not connect.')); }
+    finally { setBusy(false); }
+  },[accept,applyNote,applyState,queuePublish,teardown]);
+
+  const joinRoom = useCallback(async (rawCode: string,name: string) => {
+    setError('');
+    const code = rawCode.toUpperCase().trim();
+    if (!/^[A-Z]{4}$/.test(code)) { setError('Room codes have 4 letters.'); return; }
+    setBusy(true);
+    try {
+      const auth = localCredentials(code);
+      const snap = await roomRequest<Snapshot>(auth,{op:'join',name});
+      teardown();
+      const run = makeRun(auth,false);
+      roomRef.current = run;
+      setMeId(auth.id);
+      run.lastPoll = Date.now();
+      accept(run,snap);
+      taskRef.current(run);
+      const seen = run.ready || await waitFor(() => run.ready || !!run.error || run.stop,18000);
+      if (!seen || !run.ready || run.error) throw new Error(run.error || 'The host did not answer. Try again.');
+      saveRoomSession({code,name,role:'player',mode:snap.state?.mode || 'copy'});
+    } catch (e) {
+      clearRoomSession(); teardown(); setError(errorText(e,'Could not join.'));
+    } finally { setBusy(false); }
+  },[accept,teardown]);
+
+  const sendToHost = useCallback((m: PlayerAction, original?: NonNullable<ActionRecord['clock']>) => {
+    const run = roomRef.current;
+    if (!run || run.stop || !run.state || run.state.phase === 'final') return;
+    const state = run.state;
+    if (original && !forPhase(original,state)) return;
+    const clock = original || clockOf(state);
+    const eng = engineRef.current;
+    if (eng) { actorAction(eng,{...m,id:run.auth.id,round:clock.round}); return; }
+    const key = randomHex(16);
+    const deliver = async () => {
+      for (let i=0;i<3;i++) {
+        if (run.stop || !run.state || !forPhase(clock,run.state)) return;
+        try { await roomRequest(run.auth,{op:'action',key,action:m,clock}); return; }
+        catch (e) {
+          if ((e instanceof RoomRequestError && e.status < 500) || i === 2) {
+            if (!run.stop && m.t !== 'draft') setError(errorText(e,'Could not send that action.'));
+            return;
+          }
+          await sleep(400*(i+1));
+        }
+      }
+    };
+    run.actions = run.actions.then(deliver,deliver);
+  },[]);
+
+  const sendDraft = useCallback((text: string) => {
+    const run = roomRef.current;
+    if (!run || run.stop || run.state?.phase !== 'write') return;
+    if (run.host) { sendToHost({t:'draft',text}); return; }
+    const draft = { action:{t:'draft',text}, clock:clockOf(run.state) };
+    run.draft = draft;
+    if (run.timers.has('draft')) return;
+    later(run,'draft',DRAFT_MS,() => {
+      const latest = run.draft;
+      run.draft = null;
+      if (latest && visible()) sendToHost(latest.action,latest.clock);
+    });
+  },[sendToHost]);
+
+  const leave = useCallback(async () => {
+    const run = roomRef.current;
+    stop(run);
+    engineRef.current?.destroy();
+    clearRoomSession(); clearInviteUrl(); setInviteCode(null); setError(''); setBusy(true);
+    try { if (run) await roomRequest(run.auth,{op:'leave'},'',AbortSignal.timeout(1200)); }
+    catch { /* The menu remains accessible when the connection fails. */ }
+    finally { teardown(); setRestoring(false); setBusy(false); }
+  },[stop,teardown]);
 
   useEffect(() => {
-    const needsWord = ['write', 'discuss', 'vote'].includes(phase || '') && ['draw', 'impostor'].includes(mode || '') && !(privateRound?.round === round && privateRound.word);
-    if (!needsWord) return;
-    detailsAttempts.current = 0;
-    const deliver = () => {
-      if (detailsAttempts.current++ >= 10) return;
-      requestRoundDetails();
-    };
-    deliver();
-    const retry = setInterval(deliver, 1500);
-    return () => clearInterval(retry);
-  }, [phase, round, mode, privateRound, requestRoundDetails]);
-
-  useEffect(() => {
-    if (recoveryStarted.current) return;
-    recoveryStarted.current = true;
+    if (started.current) return;
+    started.current = true;
+    void fetch('/api/room',{cache:'no-store'}).then(res => res.json()).then(data => setConfigured(!!data.configured)).catch(() => setConfigured(false));
     const room = readRoomSession();
     const invite = inviteCodeFromSearch(window.location?.search || '');
     setInviteCode(invite);
     if (invite && room?.code !== invite) {
       const name = savedNickname() || room?.name || '';
-      if (name) void joinRoom(invite, name).finally(() => setRestoring(false));
+      if (name) void joinRoom(invite,name).finally(() => setRestoring(false));
       else setRestoring(false);
       return;
     }
@@ -590,94 +524,85 @@ export function useGame(): GameApi {
     const checkpoint = readCheckpoint();
     if (room.role === 'host' && !checkpoint) {
       setError('The saved room could not be recovered. Create a new room.');
-      clearRoomSession();
-      setRestoring(false);
+      clearRoomSession(); setRestoring(false);
       return;
     }
     const recover = room.role === 'host'
-      ? createRoom(room.name, room.mode, false, { room, checkpoint: checkpoint! })
-      : joinRoom(room.code, room.name);
+      ? createRoom(room.name,room.mode,false,{room,checkpoint:checkpoint!})
+      : joinRoom(room.code,room.name);
     void recover.finally(() => setRestoring(false));
-  }, [createRoom, joinRoom]);
-  useEffect(() => {
-    if (phase === 'lobby') {
-      setImages({});
-      setMine([]);
-    }
-  }, [phase]);
+  },[createRoom,joinRoom]);
 
   useEffect(() => {
-    const onPageHide = (event: PageTransitionEvent) => {
-      if (event.persisted) return;
-      engineRef.current?.destroy();
-      Object.values(disconnectTimers.current).forEach(clearTimeout);
-      disconnectTimers.current = {};
+    const visibility = () => {
+      const run = roomRef.current;
+      if (!run || run.stop) return;
+      if (visible()) taskRef.current(run,true);
+      else {
+        clearTimer(run,'poll'); clearTimer(run,'wake');
+        run.read?.abort(); run.read = null;
+      }
     };
-    window.addEventListener('pagehide', onPageHide);
-    return () => window.removeEventListener('pagehide', onPageHide);
-  }, []);
+    const pagehide = (event: PageTransitionEvent) => {
+      if (!event.persisted) { stop(roomRef.current); engineRef.current?.destroy(); }
+    };
+    document.addEventListener('visibilitychange',visibility);
+    window.addEventListener('pagehide',pagehide);
+    return () => {
+      document.removeEventListener('visibilitychange',visibility);
+      window.removeEventListener('pagehide',pagehide);
+    };
+  },[stop]);
 
   return {
-    privateRound,
-    closeGuess,
-    inviteCode,
-    restoring,
-    reconnecting,
-    requestRoundDetails,
-    setMode: (mode) => {
-      engineRef.current?.setMode(mode);
-      engineRef.current?.refillWords();
-    },
-    textOnly: view?.state.textOnly ?? false,
-    setTextOnly: (v) => {
-      engineRef.current?.setTextOnly(v);
-    },
-    switchToTextImpostor: () => {
-      engineRef.current?.switchToTextImpostor();
-    },
-    setGuestCategory: (key) => {
-      engineRef.current?.setGuestCategory(key);
-    },
-    submitTextGuess,
-    pickGuestTerm,
-    submitSketch: (image) => {
-      // Sketches used to go out as one unchunked broadcast with no size
-      // check: anything over the payload limit was silently dropped and the
-      // host never received it. Shrink, enforce the 90 kB limit in the UI,
-      // and chunk like generated images; the host reassembles the parts.
-      void (async () => {
-        const shrunk = await shrinkImage(image);
-        if (!shrunk) { setError('That sketch could not be read. Try drawing again.'); return; }
-        const parts = chunkString(shrunk);
-        const sketchId = `${idRef.current}-${round}`;
-        for (let i = 0; i < parts.length; i++) {
-          sendToHost({ t: 'sketch-chunk', id: idRef.current, sketchId, i, n: parts.length, data: parts[i] });
-          await sleep(60);
-        }
-      })();
-    },
-    sendChat: (text) => sendToHost({ t: 'chat', id: idRef.current, text }),
-    submitVote: (target) => { if (round && phase === 'vote') setPendingVote({ round, target }); },
-    requestImage,
-    view,
-    images,
-    mine,
-    meId,
+    privateRound,closeGuess,inviteCode,restoring,reconnecting,view,images,mine,meId,busy,error,closed,configured,createRoom,joinRoom,leave,
     isHost: !!view && view.state.hostId === meId,
-    busy,
-    error,
-    closed,
-    configured: supabaseConfigured(),
-    createRoom,
-    joinRoom,
-    submitPrompt,
-    sendDraft,
-    submitGuess,
-    startGame,
-    skip,
-    retryGeneration,
-    playAgain,
-    leave,
+    textOnly: view?.state.textOnly ?? false,
     clearError: () => setError(''),
+    // Per-player data already arrives alongside each room snapshot.
+    requestRoundDetails: useCallback(() => {
+      const run = roomRef.current;
+      if (run && visible()) taskRef.current(run,true);
+    },[]),
+    requestImage: useCallback((id: string) => {
+      const run = roomRef.current;
+      if (!run || !visible()) return;
+      if (run.host) engineRef.current?.resendImage(id);
+      else void fetchImages(run,[id]);
+    },[fetchImages]),
+    setMode: mode => { engineRef.current?.setMode(mode); engineRef.current?.refillWords(); },
+    setTextOnly: v => engineRef.current?.setTextOnly(v),
+    switchToTextImpostor: () => engineRef.current?.switchToTextImpostor(),
+    setGuestCategory: key => engineRef.current?.setGuestCategory(key),
+    submitPrompt: text => { const run = roomRef.current; if (run) { run.draft = null; clearTimer(run,'draft'); } sendToHost({t:'prompt',text}); },
+    sendDraft,
+    submitGuess: (imgId,target) => {
+      const at = view ? Math.max(0,Math.min(view.state.duration,view.state.duration-(view.deadline-Date.now()))) : undefined;
+      sendToHost({t:'guess',imgId,target,at});
+    },
+    submitTextGuess: text => {
+      const at = view ? Math.max(0,Math.min(view.state.duration,view.state.duration-(view.deadline-Date.now()))) : undefined;
+      setCloseGuess(null); sendToHost({t:'guess-text',text,at});
+    },
+    pickGuestTerm: term => sendToHost({t:'pick',term}),
+    submitSketch: image => {
+      const run = roomRef.current;
+      if (!run?.state) return;
+      const clock = clockOf(run.state);
+      void shrinkImage(image).then(shrunk => {
+        if (run.stop) return;
+        if (!shrunk || shrunk.length > 150_000) { setError('That sketch could not be read. Try drawing again.'); return; }
+        sendToHost({t:'sketch',image:shrunk},clock);
+      });
+    },
+    sendChat: text => sendToHost({t:'chat',text}),
+    submitVote: target => sendToHost({t:'vote',target}),
+    startGame: () => engineRef.current?.start(),
+    skip: () => engineRef.current?.skip(),
+    retryGeneration: () => engineRef.current?.retryGeneration(),
+    playAgain: () => {
+      try { for (const key of Object.keys(sessionStorage)) if (key.startsWith('pp_draft_')) sessionStorage.removeItem(key); } catch { /* Optional storage. */ }
+      engineRef.current?.reset();
+    },
   };
 }

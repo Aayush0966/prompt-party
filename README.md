@@ -3,7 +3,7 @@
 A party game in the spirit of Gartic Phone, with AI images. Everyone gets the same
 challenge, writes a prompt, the AI draws all of them, and the room guesses who wrote what.
 
-Stack: Next.js (App Router), Tailwind CSS 3, Supabase Realtime, Cloudflare Workers AI
+Stack: Next.js (App Router), Tailwind CSS 3, Upstash Redis REST, Cloudflare Workers AI
 (`@cf/black-forest-labs/flux-1-schnell`).
 
 ## Run it
@@ -21,11 +21,11 @@ player id) and join with the 4-letter code.
 
 | Variable | Needed for |
 | --- | --- |
-| `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Realtime rooms. Required. Find them in Supabase under Project settings, API. |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Required server-only credentials for the shared party-games Redis database. Alternatively set both `KV_REST_API_URL` and `KV_REST_API_TOKEN`. |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | Real images in production, and AI-invented game words via a Workers AI text model. Optional. The token needs the "Workers AI" permission. |
 | `DEPLOY_ENV` | `production` (or unset) uses Cloudflare Workers AI for images; `local` uses the friend GPU through the relay only. Set `local` in `.env.local`, leave unset in Vercel. |
-| `RELAY_URL`, `PARTY_ROOM_CODE` | Friend GPUs. Optional. See "Friend GPUs" below. |
-| `GPU_WORKER` | Name of the one friend GPU a deployment should prefer. Optional. See "Friend GPUs" below. |
+| `RELAY_URL`, `PARTY_ROOM_CODE` | Friend GPUs. Optional. `PARTY_RELAY_URL` is accepted as a relay URL alias. See "Friend GPUs" below. |
+| `GPU_WORKER`, `GPU_WAIT_MS` | Optional preferred friend GPU name and worker timeout override. See "Friend GPUs" below. |
 
 Round content — Sabotage themes, Copy target scenes, Impostor word pairs and
 Draw subjects (with lookalikes for the guess options) — is invented fresh by a
@@ -41,12 +41,17 @@ to the other: `production` (or unset) uses Cloudflare Workers AI only, `local`
 uses the friend GPU through the relay only. If the chosen provider is down or
 unconfigured, the game answers with an honest error instead of a fake picture.
 
-No database tables are needed. The game only uses Realtime Broadcast and Presence on public
-channels, which Supabase allows by default.
+Use the same Redis endpoint and token in each game deployment. Do not expose the
+token in the browser or use a `NEXT_PUBLIC_` variable. The room namespace is
+`pp:room:<code>`; rooms and game assets expire after 3 hours. Existing rooms from
+before the cutover must be recreated.
 
-Changing the Supabase variables in Vercel requires a redeploy: `next.config.mjs`
-inlines them into the client bundle at build time, so new values only take effect
-on the next deploy.
+The shared [free tier](https://upstash.com/pricing/redis) includes 500,000 commands,
+250 MB of data and 10 GB of bandwidth per month. A continuously active player polling
+every 2.25 seconds costs about 1,600 reads per hour, before writes; all games share
+the cap. Lobby polls are every 4 seconds, tabs do not poll while hidden, and round
+images are fetched only as needed using batched Redis reads. Redis can archive a free
+database after 30 days of inactivity. One request every few weeks can keep it active.
 
 ## How a game works
 
@@ -64,26 +69,24 @@ player they fooled.
 
 ## How it is built
 
-- **No server-side authority.** There is no backend game server. The host's
-  browser runs `lib/engine.ts`, which owns the game state, the timers and the
-  secrets (who made which picture, and the prompts). It broadcasts state over a
-  Supabase Realtime channel. Players send prompts and guesses back to the host.
-  Authors and prompts are only included in the state at the reveal. Clients
-  trust whatever the host broadcasts; only the host can send engine state
-  (host-gating), which stops a guest from driving the game but does not stop a
-  determined player with dev tools from reading the shared channel. This is a
-  trusted-friends game, not a secure one.
-- **Images** are shrunk to 512px JPEG in the host's browser and sent to everyone in small chunks, to
-  stay under Realtime message limits.
-- **`lib/useGame.ts`** wires the engine and the channel into React.
-
-## Things to know
-
-- Refreshing the same tab automatically restores the room. Host game state is checkpointed in session storage; returning players rejoin with their existing identity. A temporary disconnect gets a 20-second grace period. Explicit Leave closes the host’s room immediately. There is no host migration.
-- Players who lose connection are skipped and can rejoin the same room while the game is running.
-- This is built for friends, not for competitive integrity. Because everything travels over the same
-  broadcast channel, someone with dev tools open could work out who drew what. See
-  "Security / rate limiting" below.
+- The host's browser still runs `lib/engine.ts` and owns scoring, timers and
+  unrevealed secrets. The room API authenticates a random per-tab credential,
+  accepts state only from the host, and filters private notes to their intended
+  member. Redis serializes shared writes with a room lease and verifies that
+  lease atomically before saving or releasing it.
+- Both the host and guests poll the same server route while visible. Guest actions
+  are queued for the host; public state, the action batch (host only), and private
+  notes (recipient only) share one room read. Prompt drafts are coalesced at most
+  once every five seconds; actual submissions are sent promptly.
+- The winner screen does not poll. When a guest waits for Play again, a bounded
+  server-only Redis notification wakes that tab on a host update. Connection
+  retries are slow, and the stream closes if the tab is hidden.
+- Game images are resized first, stored as separate expiring room assets, and
+  fetched in a batch instead of repeated on every poll.
+- Keep the hosting tab open and visible during play: hiding it pauses its room
+  reads. Refresh recovers that tab's session and host checkpoint. Explicit Leave
+  frees the guest seat or closes the host's room immediately. A tab which closes
+  without using Leave does not send an explicit departure. There is no host migration.
 
 ## Security / rate limiting
 
@@ -94,13 +97,9 @@ player they fooled.
   authentication — anyone who can reach the endpoint can still spend quota up
   to the limit. The limit is in-memory per server instance, so it resets on
   redeploy and does not aggregate across instances.
-- There is no server-side authority over game state (see "How it is built"):
-  the host's browser runs the engine and clients trust its broadcasts.
-  Host-gating keeps guests from sending engine state, but anyone with dev tools
-  open on the shared Realtime channel can read private assignments.
-- The Supabase anon key is public by design. No database rows are stored, so
-  row-level security does not apply — the game uses only Realtime Broadcast and
-  Presence on public channels.
+- This is a trusted-friends game: the host's browser runs the game logic.
+  The room API prevents other members from publishing host state or reading another
+  player's private notes. Keep the room code within your group.
 
 ## Files
 
@@ -110,17 +109,18 @@ app/layout.tsx                  Root layout
 app/globals.css                 Tailwind styles
 app/api/generate/route.ts       Workers AI call, with demo fallback
 lib/engine.ts                   Game state machine (runs on the host)
-lib/useGame.ts                  Realtime channel + React state
+lib/useGame.ts                  Room polling + React state
+app/api/room/route.ts           Authenticated room snapshots and actions
+lib/room-store.ts               Redis REST store and room lease
 lib/demo.ts                     Demo drawings
 lib/types.ts                    Shared types
 lib/modes.ts                    Party-mode definitions and rules
 lib/challenges.ts               Round challenges and Impostor word pairs
-lib/image.ts                    Image shrinking / chunking helpers
+lib/image.ts                    Image shrinking helper
 lib/avatars.ts                  Player avatar helpers
 lib/navigation.ts               Invite-link and room navigation helpers
 lib/session.ts                  Session-storage checkpoints and recovery
 lib/useRoomDraft.ts             Per-tab drafts (prompts, sketches, guesses, votes)
-lib/supabase.ts                 Supabase client
 lib/util.ts                     Small shared utilities
 components/Draw.tsx             Draw Bad canvas screen
 components/Sabotage.tsx         Sabotage discussion, Among Us voting and voter-board screen
@@ -139,7 +139,7 @@ components/Scores.tsx           Round results and leaderboard
 components/RoomNav.tsx          Quit-to-menu navigation
 components/ui.tsx               Shared UI primitives
 tests/game.cjs                  Engine transitions, scoring, privacy, timeouts, API contracts
-next.config.mjs                 Inlines Supabase env vars into the client bundle at build time
+next.config.mjs                 Next.js configuration
 tailwind.config.ts              Tailwind configuration
 postcss.config.mjs              PostCSS configuration
 tsconfig.json                   TypeScript configuration
@@ -297,15 +297,14 @@ preserved, and a green-triangle sketch with HELLO came back the same way, so
 `input_image_0` is genuinely honoured. One quirk: the model preserves the
 sketch's shape and embedded text faithfully but re-colours it (red became blue,
 green became red) — the prompt's colour is not respected.
-No additional environment variables or Supabase tables are required. Without AI
+No additional environment variables are required for these modes. Without AI
 credentials (or on a provider failure), sketch rounds use a local makeover of the
 actual drawing; other rounds use the existing generated demo art. The game labels
 fallback art as demo. These local fallbacks make no AI calls.
 
 Private words and prompt selections are delivered only to their intended screen,
-not included in public game snapshots. As with Classic, this is a trusted-friends
-browser-hosted game: targeted messages still travel over the room's shared
-Broadcast channel and can be inspected with developer tools. Keep the host tab open between games; refreshing it is supported.
+not included in public game snapshots. Keep the host tab open during the game;
+refreshing it is supported.
 Every mode plays with 2–8 players. A game ends early if fewer than 2 players
 remain connected at a round boundary; a drop below the minimum mid-round also
 ends the game once the round is in progress.
@@ -334,7 +333,7 @@ guesses, and votes survive refresh in that same tab. Explicit Leave
 clears room recovery and its drafts. This uses browser session storage, so
 clearing browser storage or closing the tab ends that tab's recovery session.
 
-Votes retry until acknowledged by the host or the phase expires. Late
+Votes and other actions are deduplicated if a delivery is retried. Late
 submissions from an earlier round are rejected.
 On wider screens, hosting and joining have separate panels, with joining on the right.
 
@@ -343,8 +342,7 @@ On wider screens, hosting and joining have separate panels, with joining on the 
 Every room screen has **Quit to menu**, including writing, drawing, generation,
 guessing, voting, and results. A guest leaves only their seat; the host's exit
 closes the room for everyone. Quitting clears the saved room, drafts, and `join`
-URL parameter, so a later reload stays on the main menu. A failed Realtime
-notification does not prevent leaving.
+URL parameter, so a later reload stays on the main menu. A failed room request does not prevent leaving the local screen.
 
 Invite links such as `/?join=ABCD` bypass the home menu. A saved nickname joins
 the lobby automatically; first-time visitors see a nickname-only entry screen.
