@@ -1,15 +1,4 @@
-export const CHUNK = 48000;
-
-export function chunkString(s: string, size = CHUNK): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < s.length; i += size) out.push(s.slice(i, i + size));
-  return out.length ? out : [''];
-}
-
-// Realtime messages have a size cap, so photos are scaled down before sharing.
-// Returns null on failure (instead of silently returning the unshrunk
-// original, which could be dozens of oversized broadcasts). Callers treat
-// null as a failed generation and show an error instead of a picture.
+// Scale photos down before sharing so room image bandwidth stays bounded.
 export async function shrinkImage(dataUrl: string, max = 512, quality = 0.8): Promise<string | null> {
   if (typeof document === 'undefined' || dataUrl.startsWith('data:image/svg')) return dataUrl;
   try {
