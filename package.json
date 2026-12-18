@@ -1,7 +1,15 @@
 {
   "name": "prompt-party",
   "version": "1.0.0",
+  "description": "A Gartic Phone style party game with AI images: everyone writes a prompt, the AI draws them, the room guesses who wrote what.",
   "private": true,
+  "license": "MIT",
+  "homepage": "https://prompt-party-nu.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aayush0966/prompt-party.git"
+  },
+  "author": "Aayush Budhathoki (https://github.com/Aayush0966)",
   "scripts": {
     "dev": "next dev",
     "build": "next build",

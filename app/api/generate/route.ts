@@ -1,26 +1,14 @@
 import { NextResponse } from 'next/server';
-import { workerImageResult } from '@/lib/gpu';
+import { generateLimiter } from '@/lib/rate-limit';
 
 export const runtime = 'nodejs';
-export const maxDuration = 300;
+export const maxDuration = 60;
 
-// DEPLOY_ENV picks the image provider. 'local' uses the friend GPU through
-// the relay only; anything else (production, or unset) uses Cloudflare
-// Workers AI only. There is deliberately no fallback chain: local play never
-// spends Cloudflare neurons, and production never depends on a friend's GPU
-// being online.
+// Images come from Cloudflare Workers AI only, with no fallback provider.
 const MODEL = '@cf/black-forest-labs/flux-1-schnell';
 
-// B2: per-IP sliding-window rate limit, in-memory per instance.
-// A round generates up to 8 images near-simultaneously, so the window
-// allows bursts: 20 requests per IP per 60 seconds.
-// Cloudflare branch only: local GPU play has no artificial rate limit.
-const RATE_LIMIT_MAX = 20;
-const RATE_LIMIT_WINDOW_MS = 60_000;
 const MAX_BODY_BYTES = 120_000;
 const MAX_PROMPT_CHARS = 300;
-
-const rateLimitHits = new Map<string, number[]>();
 
 // The free daily AI allocation is shared by every player, and there is no
 // API to ask Cloudflare how much is left — so the home screen cannot show
@@ -50,29 +38,9 @@ function getClientIp(req: Request): string {
   return req.headers.get('x-real-ip')?.trim() || 'unknown';
 }
 
-// Returns the Retry-After delay in seconds when the IP is over the limit,
-// or null when the request is allowed (and recorded).
-function checkRateLimit(ip: string): number | null {
-  const now = Date.now();
-  const hits = (rateLimitHits.get(ip) ?? []).filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
-  if (hits.length >= RATE_LIMIT_MAX) {
-    rateLimitHits.set(ip, hits);
-    return Math.max(1, Math.ceil((hits[0] + RATE_LIMIT_WINDOW_MS - now) / 1000));
-  }
-  hits.push(now);
-  rateLimitHits.set(ip, hits);
-  // Bound memory: drop fully-stale buckets when the map grows large.
-  if (rateLimitHits.size > 5000) {
-    for (const [key, times] of rateLimitHits) {
-      if (times.length === 0 || now - times[times.length - 1] >= RATE_LIMIT_WINDOW_MS) rateLimitHits.delete(key);
-    }
-  }
-  return null;
-}
-
 // Test hook: clear all rate-limit state. Not used by the route itself.
 export function __resetRateLimits(): void {
-  rateLimitHits.clear();
+  generateLimiter.reset();
 }
 
 export async function POST(req: Request) {
@@ -94,17 +62,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'A prompt is required.', message: 'A prompt is required.' }, { status: 400 });
   }
 
-  // Local play: the friend GPU through the relay, and nothing else.
-  if (process.env.DEPLOY_ENV === 'local') {
-    const result = await workerImageResult(prompt, sketch || undefined);
-    if (result.ok === true) {
-      return NextResponse.json({ image: result.image, demo: false, provider: 'gpu' });
-    }
-    return NextResponse.json({ error: result.error, message: result.message }, { status: result.status });
-  }
-
-  // Production: Cloudflare Workers AI only, with the usual guards.
-  const retryAfter = checkRateLimit(getClientIp(req));
+  // Per-IP limit (lib/rate-limit.ts): a round fires up to 8 images at once.
+  const retryAfter = generateLimiter.check(getClientIp(req));
   if (retryAfter !== null) {
     return NextResponse.json(
       { error: 'Rate limit exceeded. Try again shortly.' },
