@@ -708,7 +708,7 @@ test('Failed generation shows a clear error and supports retryGeneration', async
   global.fetch = async (_url, init) => {
     f.requests.push(JSON.parse(init.body));
     if (fail) {
-      return { ok: false, status: 503, json: async () => ({ error: 'no-worker', message: 'No local GPU worker is connected to the relay.' }) };
+      return { ok: false, status: 503, json: async () => ({ error: 'ai-unavailable' }) };
     }
     return { ok: true, json: async () => ({ image: 'data:image/svg+xml,real-image' }) };
   };
