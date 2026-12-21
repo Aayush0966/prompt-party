@@ -3,6 +3,8 @@
 
 # Prompt Party
 
+**Live:** https://promptparty.lowkeybuilds.dev
+
 A party game with AI pictures, in the spirit of Gartic Phone. Everyone writes or draws,<br />
 the AI makes the pictures, and the room guesses, votes and laughs.
 
