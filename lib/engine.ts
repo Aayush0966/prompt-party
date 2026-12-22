@@ -3,9 +3,7 @@ import { DRAW_ENHANCE_PROMPT, GUEST_ENHANCE_PROMPT, MIN_PLAYERS_BY_MODE, SUBJECT
 import { COPY_TARGETS, SABOTAGE_THEMES } from './challenges';
 import { DEFAULT_GUEST_CATEGORY, GUEST_CATEGORY_KEYS, guestCategory, isCloseGuestGuess } from './guest';
 import { shrinkImage } from './image';
-import { shuffle, sleep, uid } from './util';
-
-export { MIN_PLAYERS_BY_MODE };
+import { MAX_NAME_LENGTH, shuffle, sleep, uid } from './util';
 
 export const ROUNDS = 3;
 export const WRITE_MS = 60000;
@@ -14,7 +12,6 @@ export const WRITE_GRACE_MS = 2500;
 export const GUESS_MS = 15000;
 export const REVEAL_MS = 8000;
 export const SCORES_MS = 9000;
-export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
 export const DISCUSS_MS = 30000;
 export const SABOTAGE_REVEAL_MS = 12000;
@@ -86,7 +83,7 @@ export interface EngineOptions {
   send: (msg: any) => void;
 }
 
-const cleanName = (n: string) => String(n || '').replace(/\s+/g, ' ').trim().slice(0, 12);
+const cleanName = (n: string) => String(n || '').replace(/\s+/g, ' ').trim().slice(0, MAX_NAME_LENGTH);
 
 // Runs in the host's browser so private assignments and prompts stay local until reveal.
 export class HostEngine {
@@ -1616,11 +1613,6 @@ export class HostEngine {
       this.duration = 0;
       this.emit();
     }
-  }
-
-  requestImage(requesterId: string, imgId: string) {
-    if (!this.images[imgId]) return;
-    this.resendImage(imgId);
   }
 
   resendImage(id: string) {

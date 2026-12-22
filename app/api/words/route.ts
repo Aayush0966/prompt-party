@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
+import { clientIp, tooManyRequests, wordsLimiter } from '@/lib/rate-limit';
 
 // AI-invented round content: themes (Sabotage), target scenes (Copy),
 // word pairs (Impostor) and drawing subjects with lookalikes (Draw).
-// The built-in banks made every game cycle the same cat / lion /
-// umbrella, so a text model invents fresh content per game instead.
+// A text model invents them so that games don't repeat the built-in banks.
 // Providers: Cloudflare Workers AI when configured, else the keyless
 // Pollinations text API. Any failure answers 503 and the game falls
 // back to its banks — content generation can never break a game.
@@ -136,6 +136,9 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: 'Bad request.', message: 'Bad words request.' }, { status: 400 });
   }
+
+  const retryAfter = wordsLimiter.check(clientIp(req));
+  if (retryAfter !== null) return tooManyRequests(retryAfter);
 
   const prompt = promptFor(kind, count, avoid);
   const need = Math.max(1, Math.ceil(count / 2));

@@ -1,11 +1,11 @@
-export interface RateLimitOptions {
+interface RateLimitOptions {
   max: number;
   windowMs: number;
 }
 
 // In-memory and per instance: serverless instances do not share counters, so this
 // is a brake on abuse, not an exact quota.
-export class IpRateLimiter {
+class IpRateLimiter {
   private readonly hits = new Map<string, number[]>();
 
   constructor(private readonly options: RateLimitOptions) {}
@@ -38,3 +38,17 @@ export class IpRateLimiter {
 
 // A round fires up to 8 images at once, so the window allows short bursts.
 export const generateLimiter = new IpRateLimiter({ max: 20, windowMs: 60_000 });
+// Only the host asks for words, a few times per game.
+export const wordsLimiter = new IpRateLimiter({ max: 20, windowMs: 60_000 });
+
+export function clientIp(req: Request): string {
+  const forwarded = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+  return forwarded || req.headers.get('x-real-ip')?.trim() || 'unknown';
+}
+
+export function tooManyRequests(retryAfter: number): Response {
+  return Response.json(
+    { error: 'Rate limit exceeded. Try again shortly.' },
+    { status: 429, headers: { 'Retry-After': String(retryAfter) } },
+  );
+}

@@ -1,10 +1,12 @@
+import { MAX_NAME_LENGTH } from './util';
+
 export function inviteCodeFromSearch(search: string): string | null {
   const code = new URLSearchParams(search).get('join')?.trim().toUpperCase();
   return code && /^[A-Z]{4}$/.test(code) ? code : null;
 }
 
 export function savedNickname(): string {
-  try { return (localStorage.getItem('pp_name') || '').trim().slice(0, 14); } catch { return ''; }
+  try { return (localStorage.getItem('pp_name') || '').trim().slice(0, MAX_NAME_LENGTH); } catch { return ''; }
 }
 
 export function clearInviteUrl() {

@@ -73,7 +73,7 @@ export default function Generating({ g }: { g: GameApi }) {
           <p className="text-sm font-bold">{s.genError}</p>
           {limitReached && (
             <p className="text-sm font-bold">
-              The pictures run on a free daily limit, and today&apos;s is used up. It comes back tomorrow around 5:45 AM (midnight UTC) — no pictures until then, for anyone. Nothing is broken, and no fake pictures are shown instead.
+              The pictures run on a free daily limit, and today&apos;s is used up. It comes back at midnight UTC — no pictures until then, for anyone. Nothing is broken, and no fake pictures are shown instead.
             </p>
           )}
           {g.isHost ? (

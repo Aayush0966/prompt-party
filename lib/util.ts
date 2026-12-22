@@ -9,6 +9,8 @@ export async function waitFor(cond: () => boolean, ms: number, step = 50) {
   return cond();
 }
 
+export const MAX_NAME_LENGTH = 12;
+
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 
 export function randomCode() {

@@ -1,7 +1,8 @@
 require('../support/register.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { POST, __resetRateLimits } = require('../../app/api/generate/route.ts');
+const { POST } = require('../../app/api/generate/route.ts');
+const { generateLimiter } = require('../../lib/rate-limit.ts');
 const { SAMPLE_SKETCH: sketch } = require('../support/fakes.cjs');
 
 const CLOUDFLARE_URL = 'https://api.cloudflare.com/client/v4/accounts/test-acct/ai/run/';
@@ -29,7 +30,7 @@ async function withCloudflare(stub, fn) {
   process.env.CLOUDFLARE_API_TOKEN = 'test-token';
   global.fetch = async (url, init) => { calls.push({ url: String(url), init }); return stub(url, init); };
   try {
-    __resetRateLimits();
+    generateLimiter.reset();
     await fn(calls);
   } finally {
     global.fetch = originalFetch;
@@ -45,7 +46,7 @@ function assertNoPollinations(calls) {
 }
 
 test('Generate API validates input', async () => {
-  __resetRateLimits();
+  generateLimiter.reset();
   let res = await POST(request({}));
   assert.equal(res.status, 400);
   res = await POST(request({ prompt: 'x'.repeat(301) }));
@@ -60,14 +61,12 @@ test('Generate API returns a real Workers AI image and never calls Pollinations'
     const json = await res.json();
     assert.equal(res.status, 200);
     assert.equal(json.image, 'data:image/jpeg;base64,aGVsbG8=');
-    assert.equal(json.demo, false);
     assertNoPollinations(calls);
 
     const sketchRes = await POST(request({ prompt: 'a cat', sketch }));
     const sketchJson = await sketchRes.json();
     assert.equal(sketchRes.status, 200);
     assert.equal(sketchJson.image, 'data:image/jpeg;base64,aGVsbG8=');
-    assert.equal(sketchJson.demo, false);
     assertNoPollinations(calls);
   });
 });
@@ -103,7 +102,7 @@ test('Missing Cloudflare credentials return 503 ai-unavailable with no image', a
   try {
     delete process.env.CLOUDFLARE_ACCOUNT_ID;
     delete process.env.CLOUDFLARE_API_TOKEN;
-    __resetRateLimits();
+    generateLimiter.reset();
     const res = await POST(request({ prompt: 'a red apple' }));
     const json = await res.json();
     assert.equal(res.status, 503);

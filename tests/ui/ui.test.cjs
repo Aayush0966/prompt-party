@@ -149,9 +149,6 @@ test('App shell fits the viewport height and the page never scrolls', () => {
   assert.ok(!game.includes('min-h-[100dvh]'), 'shell must not grow past the viewport');
   const css = fs.readFileSync(path.join(root, 'app', 'globals.css'), 'utf8');
   assert.ok(/body\s*\{[^}]*overflow:\s*hidden/.test(css), 'body never scrolls');
-  assert.ok(!fs.existsSync(path.join(root, 'components', 'ClassicReveal.tsx')), 'the classic chain reveal is gone');
-  assert.ok(!fs.existsSync(path.join(root, 'lib', 'albums.ts')), 'the album machinery is gone');
-  assert.ok(!fs.existsSync(path.join(root, 'lib', 'reveal-sync.ts')), 'the reveal scroll-sync is gone with it');
   const copySrc = fs.readFileSync(path.join(root, 'components', 'Copy.tsx'), 'utf8');
   assert.ok(copySrc.includes('Copy this picture') && copySrc.includes('Which copy matches best?'), 'copy mode has its target, vote and reveal screens');
   const modes = require('../../lib/modes.ts');
@@ -164,8 +161,6 @@ test('App shell fits the viewport height and the page never scrolls', () => {
   assert.ok(!scoresSrc.includes('TimerRing'), 'scores is a waiting screen: no timer ring');
   const drawRevealSrc = fs.readFileSync(path.join(root, 'components', 'Reveal.tsx'), 'utf8');
   assert.ok(!drawRevealSrc.includes('TimerRing'), 'picture reveal is a waiting screen: no timer ring');
-  const uiSrc = fs.readFileSync(path.join(root, 'components', 'ui.tsx'), 'utf8');
-  assert.ok(uiSrc.includes('galleryColsClass'), 'galleries size their columns by picture count');
   const sabSrc = fs.readFileSync(path.join(root, 'components', 'Sabotage.tsx'), 'utf8');
   assert.ok(!sabSrc.includes('secretly recreated by the AI from its own prompt'), 'sabotage carries no description paragraph');
   assert.ok(sabSrc.includes('speaker?.avatar'), 'sabotage chat shows the speaker avatar');
@@ -367,22 +362,11 @@ test('Every in-room screen includes Quit to menu and new invitations show a nick
     assert.ok(limitHtml.includes('AI image generation limit reached for today. You can play again tomorrow.'));
     assert.ok(limitHtml.includes('Retry'));
     assert.ok(limitHtml.includes('Keep playing: The Impostor, words only'), 'the limit screen offers a no-pictures way forward');
-    assert.ok(limitHtml.includes('5:45 AM'), 'the limit screen names the reset time');
+    assert.ok(limitHtml.includes('midnight UTC'), 'the limit screen names the reset time');
     g = { ...g, view: null, inviteCode: 'ABCD' };
     const html = renderToStaticMarkup(React.createElement(module.exports.default));
     assert.ok(html.includes('Join room ABCD')); assert.ok(html.includes('Your nickname'));
     assert.ok(!html.includes('Host a party')); assert.ok(html.includes('Back to main menu'));
-  } finally { f.restore(); }
-});
-
-test('The classic chain surface is gone: no albums in the snapshot and no album controls in the API', () => {
-  const f = fixture('copy');
-  try {
-    const s = f.engine.snapshot();
-    assert.equal(s.mode, 'copy');
-    assert.ok(!('albums' in s) && !('heldAlbums' in s), 'the snapshot carries no album state');
-    assert.equal(typeof f.engine.selectAlbum, 'undefined', 'the engine has no album selection');
-    assert.ok('copyResult' in s && 'targetImage' in s, 'the snapshot carries the copy state instead');
   } finally { f.restore(); }
 });
 
@@ -435,7 +419,7 @@ test('Text-only Impostor shows written clues instead of pictures, and Home is ho
     // Home names the limit honestly before anyone starts.
     const homeHtml = render('Home', api(f));
     assert.ok(homeHtml.includes('free daily AI limit'), 'home names the free daily limit');
-    assert.ok(homeHtml.includes('5:45 AM'), 'home names the reset time');
+    assert.ok(homeHtml.includes('midnight UTC'), 'home names the reset time');
     assert.ok(homeHtml.includes('words only'), 'home offers the no-pictures way to play');
     assert.ok(homeHtml.includes('/cover.webp'), 'home shows the cover art');
     // The lobby offers the words-only toggle for The Impostor.

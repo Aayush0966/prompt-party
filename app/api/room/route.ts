@@ -1,6 +1,7 @@
 import { changeRoom, createRoom, getRoom, imageKey, redis, redisConfig, RoomError, ROOM_TTL, topic, type Room } from '@/lib/room-store';
 import type { ActionRecord, GuestAction, HostMessage, Snapshot } from '@/lib/room-protocol';
 import type { GameState } from '@/lib/types';
+import { MAX_NAME_LENGTH } from '@/lib/util';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -153,7 +154,7 @@ export async function POST(request: Request) {
     const code = b.code;
     const { id, token } = actor(request, code);
     if (b.op === 'create') {
-      const ok = await createRoom(code,id,token,safeText(b.name,12));
+      const ok = await createRoom(code,id,token,safeText(b.name,MAX_NAME_LENGTH));
       if (!ok) throw new RoomError(409, 'Room code is already in use.');
       return respond({ ok });
     }
@@ -193,7 +194,7 @@ export async function POST(request: Request) {
             room.actions = room.actions.filter(item => item.action.id !== pid);
           }
         }
-        const name = safeText(b.name,12);
+        const name = safeText(b.name,MAX_NAME_LENGTH);
         room.members[id] = { token, name, joinedAt: Date.now() };
         delete room.notes[id];
         append(room,`join:${id}:${room.next}`,{ t: 'hello', id, name });

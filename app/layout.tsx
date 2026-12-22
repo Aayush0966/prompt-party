@@ -8,7 +8,7 @@ const body = Bricolage_Grotesque({ subsets: ['latin'], variable: '--font-body' }
 export const metadata: Metadata = {
   title: 'Prompt Party',
   description: 'Write a prompt, let the AI draw it, then guess who wrote what.',
-  metadataBase: new URL('https://prompt-party-nu.vercel.app'),
+  metadataBase: new URL('https://promptparty.lowkeybuilds.dev'),
   openGraph: {
     title: 'Prompt Party',
     description: 'Write a prompt, let the AI draw it, then guess who wrote what.',
