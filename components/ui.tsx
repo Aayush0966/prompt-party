@@ -146,15 +146,6 @@ export function AnimatedNumber({ value, duration = 900 }: { value: number; durat
   return <>{v}</>;
 }
 
-// Gallery columns follow the picture count: few players get big
-// pictures, a full room gets the dense grid. Used by the Sabotage
-// and Impostor galleries (discuss, vote and reveal).
-export function galleryColsClass(count: number): string {
-  if (count <= 4) return 'grid-cols-2';
-  if (count <= 6) return 'grid-cols-2 sm:grid-cols-3';
-  return 'grid-cols-2 sm:grid-cols-4';
-}
-
 // Fit-first gallery sizing: columns AND rows are both derived from
 // the picture count, and every row is an equal share of the area's
 // height (minmax(0, 1fr)), so a gallery of 2 or 8 pictures always
@@ -224,6 +215,8 @@ export function MiniBoard({ players, meId }: { players: Player[]; meId: string }
 
 const ROW = 80;
 const MEDALS = ['🥇', '🥈', '🥉'];
+// Bar behind each score, by avatar.
+const SCORE_COLORS = ['#FF8A3D', '#8BE04E', '#FF6FB5', '#B99BFF', '#31D6A0', '#6EC6FF', '#FFD21F', '#6EC6FF'];
 
 export function Leaderboard({
   players,
@@ -266,7 +259,7 @@ export function Leaderboard({
             <div className={cx('chunk relative flex h-full items-center gap-3 overflow-hidden px-3', p.id === meId && 'bg-sun')}>
               <div
                 className="absolute inset-y-0 left-0 opacity-40 transition-[width] duration-700 ease-out"
-                style={{ width: `${(scoreOf(p) / max) * 100}%`, backgroundColor: ['#FF8A3D', '#8BE04E', '#FF6FB5', '#B99BFF', '#31D6A0', '#6EC6FF', '#FFD21F', '#6EC6FF'][p.avatar % 8] }}
+                style={{ width: `${(scoreOf(p) / max) * 100}%`, backgroundColor: SCORE_COLORS[p.avatar % SCORE_COLORS.length] }}
               />
               <span className="relative w-9 text-center font-display text-2xl">{MEDALS[rank] ?? rank + 1}</span>
               <span className="relative">

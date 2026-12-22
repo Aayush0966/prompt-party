@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { generateLimiter } from '@/lib/rate-limit';
+import { clientIp, generateLimiter, tooManyRequests } from '@/lib/rate-limit';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -29,21 +29,11 @@ export function __resetLimitFlag(): void {
   limitHitDay = '';
 }
 
-function getClientIp(req: Request): string {
-  const forwarded = req.headers.get('x-forwarded-for');
-  if (forwarded) {
-    const first = forwarded.split(',')[0]?.trim();
-    if (first) return first;
-  }
-  return req.headers.get('x-real-ip')?.trim() || 'unknown';
-}
-
-// Test hook: clear all rate-limit state. Not used by the route itself.
-export function __resetRateLimits(): void {
-  generateLimiter.reset();
-}
-
 export async function POST(req: Request) {
+  if (Number(req.headers.get('content-length')) > MAX_BODY_BYTES) {
+    return NextResponse.json({ error: 'Request body too large.' }, { status: 413 });
+  }
+
   let prompt = '';
   let sketch = '';
   try {
@@ -62,19 +52,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'A prompt is required.', message: 'A prompt is required.' }, { status: 400 });
   }
 
-  // Per-IP limit (lib/rate-limit.ts): a round fires up to 8 images at once.
-  const retryAfter = generateLimiter.check(getClientIp(req));
-  if (retryAfter !== null) {
-    return NextResponse.json(
-      { error: 'Rate limit exceeded. Try again shortly.' },
-      { status: 429, headers: { 'Retry-After': String(retryAfter) } },
-    );
-  }
-
-  const contentLength = Number(req.headers.get('content-length'));
-  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
-    return NextResponse.json({ error: 'Request body too large.' }, { status: 413 });
-  }
+  const retryAfter = generateLimiter.check(clientIp(req));
+  if (retryAfter !== null) return tooManyRequests(retryAfter);
 
   if (prompt.length > MAX_PROMPT_CHARS) {
     return NextResponse.json({ error: 'Prompt must be 300 characters or fewer.' }, { status: 400 });
@@ -101,8 +80,7 @@ export async function POST(req: Request) {
       body.append('steps', '4');
       body.append('width', '512');
       body.append('height', '512');
-      // B8 verified live 2026-11-16: flux-2-klein-4b honours input_image_0
-      // (sketch composition and embedded text preserved in the output).
+      // flux-2-klein-4b takes the sketch as input_image_0 and keeps its composition.
       body.append('input_image_0', new Blob([Buffer.from(sketch.split(',')[1], 'base64')], { type: 'image/jpeg' }), 'sketch.jpg');
     }
     const model = sketch ? '@cf/black-forest-labs/flux-2-klein-4b' : MODEL;
@@ -120,13 +98,13 @@ export async function POST(req: Request) {
       // Remember the day, so the home screen can warn players before they
       // start a game that needs pictures.
       const code = json?.errors?.[0]?.code;
-      if (res.status === 429 || code === 4006 || String(code) === '4006') {
+      if (res.status === 429 || Number(code) === 4006) {
         limitHitDay = utcDay();
         return NextResponse.json({ error: 'limit-reached' }, { status: 429 });
       }
       throw new Error(json?.errors?.[0]?.message || `Workers AI returned ${res.status}`);
     }
-    return NextResponse.json({ image: `data:image/jpeg;base64,${b64}`, demo: false });
+    return NextResponse.json({ image: `data:image/jpeg;base64,${b64}` });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.warn('[generate] Workers AI error:', message);

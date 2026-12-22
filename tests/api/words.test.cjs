@@ -45,3 +45,13 @@ test('Words route validates subject lookalikes, answers 503 when no provider del
   const bad = await POST(req({ kind: 'bogus', count: 2, avoid: [] }));
   assert.equal(bad.status, 400);
 });
+
+test('Words route limits how often one address can spend the AI allowance', async () => {
+  await withProviders({ [CF]: cfSays(JSON.stringify(['Neon Jungle', 'Breakfast World'])) }, async (calls) => {
+    let last;
+    for (let i = 0; i < 21; i++) last = await POST(req({ kind: 'themes', count: 2, avoid: [] }));
+    assert.equal(last.status, 429);
+    assert.ok(Number(last.headers.get('retry-after')) > 0);
+    assert.equal(calls.length, 20, 'a limited request never reaches a provider');
+  });
+});

@@ -5,6 +5,3 @@ node_modules
 .env.local
 next-env.d.ts
 *.tsbuildinfo
-# Model weights (FLUX.2 klein, Qwen, VAE) are ~12.5 GB; never commit them.
-*.safetensors
-*.part
