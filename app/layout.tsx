@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import Script from "next/script";
 import { Bagel_Fat_One, Bricolage_Grotesque } from 'next/font/google';
 import './globals.css';
 
@@ -34,7 +35,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning className={`${display.variable} ${body.variable}`}>
-      <body>{children}</body>
+      <body>{children}<Script src="https://apogee.lowkeybuilds.dev/tracker.js" data-site="386c97bd21f2bdf4af8dacb93" strategy="afterInteractive" /></body>
     </html>
   );
 }
