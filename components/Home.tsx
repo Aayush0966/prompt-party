@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { GameApi } from '@/lib/useGame';
 import type { GameMode } from '@/lib/types';
 import { MODES } from '@/lib/modes';
+import { MAX_NAME_LENGTH } from '@/lib/util';
 import ModeSelect from './ModeSelect';
 import { Avatar, Button } from './ui';
 
@@ -63,7 +64,7 @@ export default function Home({ g }: { g: GameApi }) {
 
       <div className="chunk flex flex-col gap-3 p-3 sm:flex-row sm:items-center sm:gap-5 sm:px-6">
         <label htmlFor="nick" className="shrink-0 text-lg font-extrabold">First, your nickname</label>
-        <input id="nick" className="field sm:max-w-sm" value={name} maxLength={14} autoComplete="nickname" placeholder="Captain Noodle" onChange={e => { setName(e.target.value); g.clearError(); }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); nicknameEnter(); } }} />
+        <input id="nick" className="field sm:max-w-sm" value={name} maxLength={MAX_NAME_LENGTH} autoComplete="nickname" placeholder="Captain Noodle" onChange={e => { setName(e.target.value); g.clearError(); }} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); nicknameEnter(); } }} />
         <span className="text-sm font-bold text-ink/65">This is how your friends will see you.</span>
       </div>
 
@@ -102,11 +103,11 @@ export default function Home({ g }: { g: GameApi }) {
       </div>
       {aiOut ? (
         <p className="chunk border-tomato bg-white p-4 text-center font-bold" role="status">
-          Heads up: the free daily AI picture limit is already used up today, so picture modes can&apos;t draw until tomorrow around 5:45 AM. The Impostor still works with words only — pick it above and keep playing.
+          Heads up: the free daily AI picture limit is already used up today, so picture modes can&apos;t draw until midnight UTC. The Impostor still works with words only — pick it above and keep playing.
         </p>
       ) : (
         <p className="text-center text-sm font-bold text-ink/70">
-          The pictures run on a free daily AI limit — on a busy day it can run out, and picture modes pause until tomorrow around 5:45 AM. The Impostor also works with words only, no pictures needed.
+          The pictures run on a free daily AI limit — on a busy day it can run out, and picture modes pause until midnight UTC. The Impostor also works with words only, no pictures needed.
         </p>
       )}
       <p className="text-center text-[11px] font-bold text-ink/65 [@media(max-height:800px)]:hidden">One device each. One very questionable masterpiece at a time.</p>

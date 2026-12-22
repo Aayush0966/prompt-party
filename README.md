@@ -3,12 +3,10 @@
 
 # Prompt Party
 
-**Live:** https://promptparty.lowkeybuilds.dev
-
 A party game with AI pictures, in the spirit of Gartic Phone. Everyone writes or draws,<br />
 the AI makes the pictures, and the room guesses, votes and laughs.
 
-**[Play it →](https://prompt-party-nu.vercel.app)**
+**[Play it → promptparty.lowkeybuilds.dev](https://promptparty.lowkeybuilds.dev)**
 
 </div>
 
@@ -38,7 +36,7 @@ Next.js (App Router), React 19, TypeScript, Tailwind CSS, Upstash Redis (REST) f
 - **Rooms live in Redis** under `pp:room:<code>` and expire after 3 hours. Writes take a short room lease, so two updates never overwrite each other.
 - **Polling, not sockets.** Tabs poll the room every 2–4 seconds while visible and stop when hidden, which keeps the free Redis tier comfortable.
 - **Refresh-safe.** The host checkpoints the game in session storage and players rejoin automatically after a reload.
-- **AI limits are honest.** `/api/generate` is rate limited per IP (20 per minute). When the daily Workers AI allowance runs out, the game says so instead of showing fake pictures. Game words come from a text model, falling back to the built-in word banks.
+- **AI limits are honest.** Both AI routes are rate limited per IP. When the daily Workers AI allowance runs out, the game says so instead of showing fake pictures. Game words come from a text model, falling back to the built-in word banks.
 
 ## Getting started
 

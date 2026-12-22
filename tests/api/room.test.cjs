@@ -35,8 +35,11 @@ test('shared Redis REST: room, authenticated joins, private clues, round, leader
         data += chunk;
         while (data.includes('\n')) {
           const i = data.indexOf('\n');
-          const event = JSON.parse(data.slice(0,i));
+          const line = data.slice(0,i);
           data = data.slice(i+1);
+          // redis-cli 7.0 prints a "Reading messages..." banner before the JSON.
+          if (!line.startsWith('[')) continue;
+          const event = JSON.parse(line);
           res.write('data: '+event.join(',')+'\n\n');
         }
       });

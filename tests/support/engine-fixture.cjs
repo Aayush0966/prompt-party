@@ -7,7 +7,7 @@ function fixture(mode = 'copy', count = 3) {
   global.setTimeout = (fn, ms) => { timers.set(++seq, { fn, at: clock + ms }); return seq; };
   global.clearTimeout = id => timers.delete(id);
   Date.now = () => clock;
-  global.fetch = async (_url, init) => { requests.push(JSON.parse(init.body)); return { json: async () => ({ image: 'data:image/svg+xml,test', demo: false }) }; };
+  global.fetch = async (_url, init) => { requests.push(JSON.parse(init.body)); return { json: async () => ({ image: 'data:image/svg+xml,test' }) }; };
   const options = { code: 'ABCD', hostId: 'p0', hostName: 'Host', mode, onState() {}, onImage() {}, sendImage: async () => {}, send: m => messages.push(m) };
   const engine = new HostEngine(options);
   const ids = Array.from({ length: count }, (_, i) => `p${i}`);

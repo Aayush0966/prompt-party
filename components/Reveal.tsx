@@ -11,7 +11,6 @@ export default function Reveal({ g }: { g: GameApi }) {
 
 function RoundReveal({ g }: { g: GameApi }) {
   const s = g.view!.state;
-  const deadline = g.view!.deadline;
   const r = s.reveal;
   const [imgError, setImgError] = useState(false);
   useEffect(() => {

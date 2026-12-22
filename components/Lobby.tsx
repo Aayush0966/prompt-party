@@ -75,7 +75,7 @@ export default function Lobby({ g }: { g: GameApi }) {
             {s.mode === 'guest' && <GuestCategoryPicker g={g} compact />}
           </div>
           <p className="order-4 rounded-2xl border-2 border-ink/30 bg-white/50 px-3 py-2 text-xs font-bold lg:order-none">
-            The pictures run on a free daily AI limit — on a busy day it can run out, and picture modes pause until tomorrow around 5:45 AM. The Impostor also works with words only.
+            The pictures run on a free daily AI limit — on a busy day it can run out, and picture modes pause until midnight UTC. The Impostor also works with words only.
           </p>
         </div>
 

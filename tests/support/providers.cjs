@@ -1,4 +1,4 @@
-const { generateLimiter } = require('../../lib/rate-limit.ts');
+const { generateLimiter, wordsLimiter } = require('../../lib/rate-limit.ts');
 
 const CF = 'https://api.cloudflare.com';
 const ENV_KEYS = ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN'];
@@ -17,11 +17,13 @@ async function withProviders(handlers, fn, env = {}) {
     return handlers[match](init);
   };
   generateLimiter.reset();
+  wordsLimiter.reset();
   try {
     return await fn(calls);
   } finally {
     global.fetch = realFetch;
     generateLimiter.reset();
+    wordsLimiter.reset();
     for (const key of ENV_KEYS) if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
   }
 }
