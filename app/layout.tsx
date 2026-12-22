@@ -35,7 +35,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning className={`${display.variable} ${body.variable}`}>
-      <body>{children}<Script src="https://apogee.lowkeybuilds.dev/tracker.js" data-site="386c97bd21f2bdf4af8dacb93" strategy="afterInteractive" /></body>
+      <body>{children}<Script src="https://apogee.lowkeybuilds.dev/tracker.js" data-site="cctba2lgkbmhamrj1fm33lq17" strategy="afterInteractive" /></body>
     </html>
   );
 }
